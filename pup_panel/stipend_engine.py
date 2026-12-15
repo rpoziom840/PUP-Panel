@@ -1,0 +1,83 @@
+"""Pure calculation functions for the training stipend planning tool.
+
+All inputs and outputs use integer grosze/Decimal. This module has no Qt or
+database dependencies so its approved rules can be tested independently.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+
+
+def dec(value) -> Decimal:
+    result = Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError("Wartość musi być skończoną liczbą.")
+    return result
+
+
+def round_grosze(value: Decimal) -> int:
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def stipend_for_person(benefit_grosze: int, hours: int, *, percent=120,
+                      minimum_percent=20, eligible=False,
+                      days_in_period: int | None = None, threshold_hours=150,
+                      benefit_floor_grosze: int | None = None) -> int:
+    """Return a monthly/per-period stipend rounded up to 10 grosze.
+
+    For a partial month apply the statutory /30 daily factor after determining
+    the monthly amount, and make the caller mark the result as an estimate.
+    A consciously entered zero hours yields zero, rather than the minimum.
+    """
+    if hours < 0:
+        raise ValueError("Liczba godzin nie może być ujemna.")
+    if threshold_hours <= 0:
+        raise ValueError("Próg godzin musi być dodatni.")
+    if days_in_period is not None and not 0 <= days_in_period <= 31:
+        raise ValueError("Liczba dni okresu jest nieprawidłowa.")
+    if hours == 0 or (days_in_period is not None and days_in_period == 0):
+        return 0
+    benefit = Decimal(int(benefit_grosze))
+    monthly = benefit * dec(percent) / Decimal(100)
+    if hours < threshold_hours:
+        monthly = monthly * Decimal(hours) / Decimal(threshold_hours)
+    minimum = benefit * dec(minimum_percent) / Decimal(100)
+    monthly = max(monthly, minimum)
+    if eligible:
+        monthly = max(monthly, Decimal(int(benefit_floor_grosze if benefit_floor_grosze is not None else benefit)))
+    if days_in_period is not None:
+        monthly = monthly * Decimal(days_in_period) / Decimal(30)
+    amount = int(monthly.to_integral_value(rounding=ROUND_CEILING))
+    return ((amount + 9) // 10) * 10
+
+
+def contribution_for_person(stipend_grosze: int, rate_percent) -> int:
+    """Calculate one participant's contribution, rounded to the nearest cent."""
+    return round_grosze(Decimal(int(stipend_grosze)) * dec(rate_percent) / Decimal(100))
+
+
+def calculate_group(stipend_grosze: int, count: int, rates: dict) -> dict:
+    """Calculate separately-rounded employer ZUS contributions for a group."""
+    if count < 0:
+        raise ValueError("Liczba osób w grupie nie może być ujemna.")
+    mapping = {
+        "pension_percent": "pension_grosze",
+        "disability_percent": "disability_grosze",
+        "accident_percent": "accident_grosze",
+    }
+    result = {key: None for key in mapping.values()}
+    for rate_key, amount_key in mapping.items():
+        if rate_key in rates:
+            per_person = contribution_for_person(stipend_grosze, rates[rate_key]["value"])
+            result[amount_key] = per_person * count
+    result["zus_grosze"] = (sum(result.values()) if all(v is not None for v in result.values()) else None)
+    return result
+
+
+def training_period(month_start: date, month_end: date, start: date, end: date) -> tuple[date, date, int]:
+    """Inclusive overlap of a training period and one calendar month."""
+    period_start, period_end = max(month_start, start), min(month_end, end)
+    days = max(0, (period_end - period_start).days + 1)
+    return period_start, period_end, days

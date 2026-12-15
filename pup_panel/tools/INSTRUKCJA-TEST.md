@@ -1,0 +1,14 @@
+# PUP Panel – wersja testowa Windows x64
+
+1. Rozpakuj cały ZIP w katalogu, do którego masz dostęp. Otwórz rozpakowany folder.
+2. Uruchom `PUP-Panel.exe`. Folder `_internal` musi zostać obok programu. Python nie jest potrzebny.
+3. Pasek tytułu pokaże „PROFIL TESTOWY”. Dane testowe zapisują się w `%LOCALAPPDATA%\PUP Panel\Test` i pozostają po zamknięciu programu oraz po wymianie paczki.
+
+Aplikacja działa offline. Używaj tylko fikcyjnych danych i zrzutów. Lokalny OCR wymaga składnika rozpoznawania tekstu w Windows. Instrukcje dotyczące bibliotek są w folderze `Licencje`.
+
+## Co sprawdzić
+
+- Otwórz „Angażowanie środków” i arkusz „Szkolenia – faktury”. Wpisz fikcyjną pozycję, zapisz ją, zamknij aplikację i sprawdź po ponownym otwarciu, czy pozycja pozostała w tabeli.
+- Sprawdź zmianę daty zapłaty, checkbox „Zapłacono”, filtrowanie i eksport fikcyjnej tabeli do Excel oraz PDF.
+- W module „Sprawdź stypendium” otwórz „Stawki i wskaźniki”, wklej fikcyjny zrzut i sprawdź przypisanie kwot, dat oraz podgląd przed zapisem.
+- W kalkulatorze planowania wpisz fikcyjne parametry i sprawdź harmonogram miesięczny i komunikaty o brakujących stawkach.
