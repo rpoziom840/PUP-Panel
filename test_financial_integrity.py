@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
@@ -124,6 +125,13 @@ class StipendNavigationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="pup-panel-navigation-")
+        self.addCleanup(temp.cleanup)
+        profile = patch.dict(os.environ, {"PUP_PANEL_DATA_DIR": temp.name})
+        profile.start()
+        self.addCleanup(profile.stop)
 
     def test_stipend_routes_are_distinct_and_back_navigation_works(self):
         panel = Panel()

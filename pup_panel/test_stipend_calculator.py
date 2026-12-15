@@ -34,6 +34,9 @@ class StipendCalculatorTests(unittest.TestCase):
         self.root.mkdir(exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=self.root)
         self.db_path = Path(self.temp.name) / "fixture.sqlite3"
+        profile = patch.dict(os.environ, {"PUP_PANEL_DATA_DIR": self.temp.name})
+        profile.start()
+        self.addCleanup(profile.stop)
         self.store = StipendStore(self.db_path)
 
     def tearDown(self):
