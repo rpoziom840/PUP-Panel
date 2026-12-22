@@ -23,10 +23,10 @@ from PySide6.QtWidgets import (
 from .app_profile import settings as profile_settings
 from .funds import OfficeTile
 from .local_ocr import OcrWorker, Word, image_words, recognize_rows, word_lines
+from .official_stipend_rates import MINISTRY_RATES_URL, VERIFIED_ON
 from .screenshot_capture import ScreenshotPreview, SelectionHeader
 from .stipend_calculator import RATE_LABELS, RATE_UNITS, RATE_STATUSES, StipendStore
 
-OFFICIAL_SOURCE = "https://psz.praca.gov.pl/rynek-pracy/stawki-kwoty-wskazniki"
 DATE_RE = re.compile(r"(?<!\d)(\d{1,2}\s*\.\s*\d{1,2}\s*\.\s*\d{4}|\d{4}\s*-\s*\d{2}\s*-\s*\d{2})(?!\d)")
 NUMBER_RE = re.compile(r"(?<![\w.,-])-?\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[,.]\s*\d{1,4})?(?![\w.,])")
 UNIT_RE = re.compile(r"^(?:\s|\|)*(%|z[łl]\b|pln\b|godz\.?\b)", re.I)
@@ -718,6 +718,8 @@ class StipendRatesPage(QWidget):
             for col, value in enumerate(values):
                 item = _item(str(value))
                 if col == 0: item.setData(Qt.ItemDataRole.UserRole, row["id"])
+                if col in (1, 2, 8):
+                    item.setToolTip("\n".join(text for text in (row.get("source"), row.get("legal_basis")) if text))
                 self.table.setItem(rr, col, item)
             status_item = self.table.item(rr, 7)
             status_colors = {"Zatwierdzona": ("#203e36", "#caecdb"), "W edycji": ("#55432a", "#ffe4a8"), "Archiwalna": ("#35404c", "#c1cbd5")}
@@ -839,9 +841,13 @@ class StipendRatesPage(QWidget):
         layout.addWidget(table);button=QPushButton("Zamknij");button.clicked.connect(dialog.accept);layout.addWidget(button);dialog.exec()
 
     def source_info(self):
-        answer=QMessageBox(self);answer.setWindowTitle("Oficjalne źródło danych");answer.setText(OFFICIAL_SOURCE)
+        answer = QMessageBox(self)
+        answer.setWindowTitle("Oficjalne źródło danych")
+        answer.setText(f"Stawki dołączone do paczki sprawdzono {display_rate_date(VERIFIED_ON)}. "
+                       "Najedź na nazwę wskaźnika, aby zobaczyć jego źródło i podstawę.\n\n"
+                       f"Zestawienie Ministerstwa\n{MINISTRY_RATES_URL}")
         copy=answer.addButton("Kopiuj adres",QMessageBox.ButtonRole.ActionRole);answer.addButton("Zamknij",QMessageBox.ButtonRole.RejectRole);answer.exec()
-        if answer.clickedButton() is copy: QApplication.clipboard().setText(OFFICIAL_SOURCE)
+        if answer.clickedButton() is copy: QApplication.clipboard().setText(MINISTRY_RATES_URL)
 
     def paste(self):
         clipboard = QApplication.clipboard()

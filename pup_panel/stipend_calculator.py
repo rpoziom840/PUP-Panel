@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .app_profile import settings as profile_settings
 from .funds import database_path
+from .official_stipend_rates import OFFICIAL_STIPEND_RATES, VERIFIED_ON
 from .report_export import ReportColumn, TableReport, export_report_file, format_amount
 from .stipend_engine import (
     calculate_group, contribution_for_person, stipend_for_person, training_period,
@@ -173,6 +174,38 @@ class StipendStore:
                     db.execute(f"ALTER TABLE stipend_calculations ADD COLUMN {name} {declaration}")
             db.execute("UPDATE stipend_rates SET status='Archiwalna',updated_at=? WHERE status='Zatwierdzona' AND valid_to IS NOT NULL AND valid_to<?",
                        (date.today().isoformat(),date.today().isoformat()))
+            if path is None:
+                self._install_official_rates(db)
+
+    def _install_official_rates(self, db):
+        today = date.today().isoformat()
+        entries = []
+        for rate in OFFICIAL_STIPEND_RATES:
+            if rate.requires_review:
+                status = "W edycji"
+            else:
+                status = "Archiwalna" if rate.valid_to and rate.valid_to < today else "Zatwierdzona"
+            entries.append((rate.key, rate.value, rate.valid_from, rate.valid_to, rate.legal_basis,
+                            rate.source, status, RATE_UNITS[rate.key], rate.requires_review))
+
+        # Sprawdź również zatwierdzoną wersję stawki, która jest teraz edytowana.
+        for entry in self._prepare_rate_entries(entries):
+            key, _, valid_from, valid_to, *_ = entry
+            existing = db.execute("""
+                WITH snapshots AS (
+                    SELECT CASE WHEN json_valid(approved_snapshot) THEN approved_snapshot END AS data
+                    FROM stipend_rates WHERE approved_snapshot IS NOT NULL
+                ), periods AS (
+                    SELECT key, valid_from, valid_to FROM stipend_rates
+                    UNION ALL SELECT key, valid_from, valid_to FROM stipend_rate_versions
+                    UNION ALL SELECT json_extract(data, '$.key'), json_extract(data, '$.valid_from'),
+                                     json_extract(data, '$.valid_to') FROM snapshots
+                )
+                SELECT 1 FROM periods WHERE key=? AND COALESCE(valid_to,'9999-12-31')>=?
+                    AND COALESCE(?,'9999-12-31')>=valid_from LIMIT 1
+                """, (key, valid_from, valid_to)).fetchone()
+            if existing is None:
+                self._insert_rate(db, entry, VERIFIED_ON)
 
     @contextmanager
     def connection(self):
@@ -200,8 +233,8 @@ class StipendStore:
                  status="W edycji", unit=None, requires_review=False, display_name=""):
         self.add_rates([(key, value, valid_from, valid_to, legal_basis, source, status, unit, requires_review, display_name)])
 
-    def add_rates(self, entries):
-        """Zapisuje import w jednej transakcji; konflikt wycofuje wszystkie wiersze."""
+    @staticmethod
+    def _prepare_rate_entries(entries):
         prepared = []
         for entry in entries:
             key, value, valid_from, valid_to, legal_basis, source, status = entry[:7]
@@ -230,8 +263,22 @@ class StipendStore:
         for previous, current in zip(prepared, prepared[1:]):
             if previous[0] == current[0] and (previous[3] is None or previous[3] >= current[2]):
                 raise ValueError("Okresy obowiązywania w importowanych wierszach nakładają się.")
+        return prepared
+
+    @staticmethod
+    def _insert_rate(db, entry, stamp):
+        key, value, valid_from, valid_to, legal_basis, source, status, unit, requires_review, display_name = entry
+        db.execute("""INSERT INTO stipend_rates(key,value,valid_from,valid_to,legal_basis,created_at,source,
+                       status,updated_at,unit,requires_review,display_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (key, value, valid_from, valid_to, legal_basis, stamp, source, status, stamp, unit,
+                    requires_review, display_name))
+
+    def add_rates(self, entries):
+        """Zapisuje import w jednej transakcji; konflikt wycofuje wszystkie wiersze."""
+        prepared = self._prepare_rate_entries(entries)
         with self.connection() as db:
-            for key, stored, valid_from, valid_to, legal_basis, source, status, unit, requires_review, display_name in prepared:
+            for entry in prepared:
+                key, _, valid_from, valid_to, _, _, status, _, requires_review, _ = entry
                 stamp = datetime.now().isoformat(timespec="seconds")
                 overlaps = list(db.execute(
                     "SELECT id,valid_from,valid_to FROM stipend_rates WHERE key=? AND "
@@ -250,9 +297,7 @@ class StipendStore:
                     history_conflict = db.execute("SELECT 1 FROM stipend_rate_versions WHERE key=? AND COALESCE(valid_to,'9999-12-31')>=? AND COALESCE(?,'9999-12-31')>=valid_from LIMIT 1", (key, valid_from, valid_to)).fetchone()
                     if history_conflict:
                         raise ValueError("Okres obowiązywania nakłada się na stawkę archiwalną. Skoryguj zakres dat.")
-                db.execute("INSERT INTO stipend_rates(key,value,valid_from,valid_to,legal_basis,created_at,source,status,updated_at,unit,requires_review,display_name) "
-                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (key, stored, valid_from, valid_to, legal_basis, stamp, source, status, stamp, unit, requires_review, display_name))
+                self._insert_rate(db, entry, stamp)
 
     def set_rate_status(self, rate_id, status):
         if status not in RATE_STATUSES:

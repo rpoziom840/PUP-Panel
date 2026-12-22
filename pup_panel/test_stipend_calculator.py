@@ -20,6 +20,7 @@ from pup_panel.stipend_calculator import (
     training_month_stipend,
 )
 from pup_panel.local_ocr import RecognizedRow, Word
+from pup_panel.official_stipend_rates import OfficialStipendRate
 from pup_panel.stipend_rates import (RateEntryDialog, RateImportDialog, StipendRatesPage, display_rate_date, display_rate_value,
                                      display_timestamp, parse_rate_clipboard, parse_rate_ocr_records, recognize_rate_screenshot)
 
@@ -41,6 +42,50 @@ class StipendCalculatorTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_bundled_rates_start_empty_profile_and_survive_reopening(self):
+        fixtures = (
+            OfficialStipendRate("benefit_grosze", "1234.56", "2041-06-01", "2042-05-31", "Źródło testowe", "Test"),
+            OfficialStipendRate("accident_percent", "0.88", "2041-04-01", "2042-03-31", "Źródło testowe", "Test", True),
+        )
+        with patch("pup_panel.stipend_calculator.OFFICIAL_STIPEND_RATES", fixtures):
+            initial = StipendStore()
+            reopened = StipendStore()
+        self.assertEqual(initial.path, Path(self.temp.name) / "funds.sqlite3")
+        self.assertEqual(len(reopened.rates()), 2)
+        self.assertEqual(reopened.rates(), initial.rates())
+        current = reopened.rates_for("2041-07-01")
+        self.assertEqual(current["benefit_grosze"]["value"], "123456")
+        self.assertNotIn("accident_percent", current)
+        future = reopened.rates_for("2042-06-01", planning_fallback=True)
+        self.assertTrue(future["benefit_grosze"]["estimated"])
+
+    def test_bundled_rates_preserve_conflicting_drafts_and_existing_approved_snapshot(self):
+        path = Path(self.temp.name) / "funds.sqlite3"
+        existing_store = StipendStore(path)
+        existing_store.add_rate("benefit_grosze", "1222.22", "2041-01-01", "2041-12-31",
+                                source="Wpis użytkownika", status="Zatwierdzona")
+        benefit = existing_store.rates()[0]
+        existing_store.set_rate_status(benefit["id"], "W edycji")
+        existing_store.update_draft(benefit["id"], key="benefit_grosze", value="1333.33", unit="zł",
+                                    valid_from="2042-01-01", valid_to="2042-12-31")
+        existing_store.add_rate("training_percent", "112", "2041-04-01", "", source="Szkic użytkownika")
+        before = {rate["key"]: rate for rate in existing_store.rates()}
+        fixtures = (
+            OfficialStipendRate("benefit_grosze", "1456.78", "2041-06-01", "2041-12-31", "Źródło testowe", "Test"),
+            OfficialStipendRate("training_percent", "113", "2041-06-01", "2042-05-31", "Źródło testowe", "Test"),
+            OfficialStipendRate("pension_percent", "15.55", "2041-06-01", None, "Źródło testowe", "Test"),
+        )
+        with patch("pup_panel.stipend_calculator.OFFICIAL_STIPEND_RATES", fixtures):
+            reopened = StipendStore()
+        rates = reopened.rates()
+        self.assertEqual(len(rates), 3)
+        after = {rate["key"]: rate for rate in rates}
+        for key in before:
+            self.assertEqual(after[key], before[key])
+        current = reopened.rates_for("2041-07-01")
+        self.assertEqual(current["benefit_grosze"]["value"], "122222")
+        self.assertEqual(current["pension_percent"]["value"], "15.55")
 
     def seed_rates(self):
         for key, value in (("benefit_grosze", "1662,00"), ("training_percent", "120"),

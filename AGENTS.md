@@ -10,3 +10,4 @@ Aplikacja Windows, Python i PySide6, UI po polsku.
 
 - Po każdej aktualizacji uruchom najnowszą wersję aplikacji w widocznym oknie i pozostaw ją uruchomioną dla użytkownika.
 - Każdą wersję PUP Panel przekazywaną testerom przygotuj jako ZIP dla Windows x64 z PUP-Panel.exe i folderem _internal zawierającym Pythona oraz biblioteki. Sprawdź uruchomienie paczki po rozpakowaniu i dołącz instrukcję dla odbiorcy.
+- Przed udostępnieniem kolejnej paczki zweryfikuj stawki i okresy w oficjalnych publikacjach wskazanych w pup_panel/official_stipend_rates.py. Dołącz zweryfikowaną kopię danych, aby nowy profil miał stawki również offline.

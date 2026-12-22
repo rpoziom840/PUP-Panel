@@ -1,4 +1,4 @@
-# PUP Panel 0.3.5
+# PUP Panel 0.3.6
 Prototyp aplikacji okienkowej dla Powiatowego Urzędu Pracy w Policach.
 Trzy aktywne kafelki prowadzą do osobnych ekranów z krótką animacją skalowania i przenikania przy otwieraniu oraz możliwością powrotu do panelu. W module „Angażowanie środków” można prowadzić lokalną ewidencję zadań, limitów i wydatków według roku i źródła finansowania. Każda para rok–źródło zaczyna od sześciu domyślnych zadań. Zadania są uporządkowane według zapisanej liczby porządkowej. Kliknięcie nazwy otwiera niezależny arkusz zadania, a dwuklik nazwy w nagłówku umożliwia jej zmianę. W arkuszu „Szkolenia – faktury” można edytować pozycje i okresy szkoleń oraz zaznaczać płatności. Zaangażowanie i wydatki z ewidencji aktualizują się na podstawie arkusza „Szkolenia – faktury”. Zestawienie pokazuje wydatki z ewidencji, datę ich aktualizacji oraz różnice względem limitu. Termin szkolenia można edytować za pomocą kalendarza. Excel i PDF są dostępne w zestawieniu i w arkuszach szczegółowych. Baza SQLite znajduje się w katalogu danych lokalnych użytkownika, w pliku `PUP Panel/funds.sqlite3`. Pozostałe moduły są ekranami prototypowymi.
 
@@ -13,6 +13,12 @@ Aplikacja nie pobiera zależności podczas uruchomienia. Nie zawiera funkcji sie
 Po skopiowaniu obrazu do schowka wybierz Wklej dane lub Porównaj dane. Aplikacja używa systemowego OCR Windows z zainstalowanymi lokalnie danymi językowymi. Wiersze należy sprawdzić, poprawić i zaznaczyć przed zatwierdzeniem. Przyciski są dostępne w widokach szczegółowych. W arkuszach bez zdefiniowanego układu ręcznie potwierdzone pozycje są zapisywane jako identyfikator, opis i kwota. Porównanie pozwala dołączyć kilka zrzutów i nie zapisuje zmian. Obrazy są przetwarzane w pamięci, a w bazie przechowywane są wyłącznie zatwierdzone dane.
 
 ## Historia zmian
+
+### 0.3.6
+
+- Do paczki dołączono sprawdzone stawki Ministerstwa, ustawy i ZUS. Są dostępne również w pustym profilu. Dane w bazie użytkownika mają pierwszeństwo, w tym szkice i historia.
+- Składka wypadkowa 0,67% z tabeli ministerialnej wymaga potwierdzenia stopy właściwej dla urzędu. Źródło i podstawę każdej stawki można odczytać z podpowiedzi w tabeli.
+- Przy przygotowaniu kolejnej paczki zweryfikuj źródła i okresy w pup_panel/official_stipend_rates.py. Aplikacja korzysta z dołączonych stawek offline.
 
 ### 0.3.5
 

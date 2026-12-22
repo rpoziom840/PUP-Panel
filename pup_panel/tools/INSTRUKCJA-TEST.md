@@ -6,6 +6,8 @@
 
 Aplikacja działa offline. Używaj tylko fikcyjnych danych i zrzutów. Lokalny OCR wymaga składnika rozpoznawania tekstu w Windows. Instrukcje dotyczące bibliotek są w folderze `Licencje`.
 
+W nowym profilu stawki startowe są już dostępne w „Sprawdź stypendium” → „Stawki i wskaźniki”. Źródło i podstawę zobaczysz po najechaniu na nazwę wskaźnika. Stopa wypadkowa z zestawienia ministerialnego ma status „W edycji” i wymaga potwierdzenia wartości właściwej dla urzędu.
+
 ## Co sprawdzić
 
 - Otwórz „Angażowanie środków” i arkusz „Szkolenia – faktury”. Wpisz fikcyjną pozycję, zapisz ją, zamknij aplikację i sprawdź po ponownym otwarciu, czy pozycja pozostała w tabeli.

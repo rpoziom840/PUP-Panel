@@ -133,6 +133,10 @@ class StipendNavigationTests(unittest.TestCase):
         profile.start()
         self.addCleanup(profile.stop)
 
+        bundled_rates = patch("pup_panel.stipend_calculator.OFFICIAL_STIPEND_RATES", ())
+        bundled_rates.start()
+        self.addCleanup(bundled_rates.stop)
+
     def test_stipend_routes_are_distinct_and_back_navigation_works(self):
         panel = Panel()
         employee_tiles = panel.stack.widget(0).findChildren(Tile)
