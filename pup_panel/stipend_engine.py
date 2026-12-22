@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from fractions import Fraction
+from math import ceil
 
 
 def dec(value) -> Decimal:
@@ -61,17 +63,33 @@ def contribution_for_person(stipend_grosze: int, rate_percent) -> int:
 def internship_stipend(benefit_grosze: int, weekly_hours, weekly_limit: int, *,
                        percent, days_in_period: int | None = None) -> int:
     """Plan stażu o stałym wymiarze, art. 118, 235, 237 i 254 ustawy."""
+    monthly = internship_monthly_stipend(benefit_grosze, weekly_hours, weekly_limit, percent=percent)
+    return internship_period_stipend(monthly, days_in_period)
+
+
+def internship_monthly_stipend(benefit_grosze: int, weekly_hours, weekly_limit: int, *, percent) -> Fraction:
     hours, rate = dec(weekly_hours), dec(percent)
     if weekly_limit not in (35, 40) or not 20 <= hours <= weekly_limit:
         raise ValueError("Wymiar stażu musi mieścić się między 20 godzinami a właściwym maksimum tygodniowym.")
     if benefit_grosze < 0 or rate <= 0:
         raise ValueError("Sprawdź kwotę podstawowego zasiłku i wskaźnik stypendium stażowego.")
+    return benefit_grosze * Fraction(rate) * Fraction(hours) / (100 * weekly_limit)
+
+
+def internship_period_stipend(monthly: Fraction, days_in_period: int | None, *,
+                              benefit_periods: tuple[tuple[int | None, int], ...] = ()) -> int:
+    """Art. 234 ust. 3 i art. 235. Minimum porównuje się dla tego samego okresu."""
+    def share(days):
+        return Fraction(1) if days is None else Fraction(days, 30)
+
     if days_in_period is not None and not 1 <= days_in_period <= 30:
         raise ValueError("Liczba dni niepełnego miesiąca musi mieścić się od 1 do 30.")
-    amount = Decimal(benefit_grosze) * rate * hours / (100 * weekly_limit)
-    if days_in_period is not None:
-        amount = amount * days_in_period / 30
-    return int((amount / 10).to_integral_value(rounding=ROUND_CEILING)) * 10
+    base = monthly * share(days_in_period)
+    adjustment = sum(max(floor - monthly, 0) * share(days)
+                     for days, floor in benefit_periods)
+    total_benefit = sum(floor * share(days) for days, floor in benefit_periods)
+    amount = max(base + adjustment, total_benefit)
+    return ceil(amount / 10) * 10
 
 
 def calculate_group(stipend_grosze: int, count: int, rates: dict) -> dict:

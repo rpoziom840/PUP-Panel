@@ -43,6 +43,8 @@ BAD = "#E57373"
 RATE_LABELS = {
     "benefit_grosze": "Podstawowa kwota zasiłku (zł)",
     "benefit_after_90_grosze": "Podstawowa kwota zasiłku po pierwszych 90 dniach (zł)",
+    "benefit_increased_grosze": "Podwyższona kwota zasiłku (zł)",
+    "benefit_increased_after_90_grosze": "Podwyższona kwota zasiłku po pierwszych 90 dniach (zł)",
     "training_percent": "Stypendium szkoleniowe (% zasiłku)",
     "training_amount_grosze": "Kwota stypendium szkoleniowego (zł)",
     "internship_percent": "Stypendium stażowe (% zasiłku)",
@@ -57,6 +59,8 @@ RATE_LABELS = {
 RATE_UNITS = {
     "benefit_grosze": "zł",
     "benefit_after_90_grosze": "zł",
+    "benefit_increased_grosze": "zł",
+    "benefit_increased_after_90_grosze": "zł",
     "training_amount_grosze": "zł",
     "internship_amount_grosze": "zł",
     "training_percent": "%",

@@ -17,24 +17,30 @@ from .report_export import ReportColumn, TableReport, export_report_file, format
 from .stipend_calculator import (
     ACCENT, RAIL, RATE_LABELS, StipendPlannerPage, StipendStore, display_date, months_between, qdate_to_date,
 )
-from .stipend_engine import contribution_for_person, internship_stipend
+from .stipend_engine import contribution_for_person, internship_monthly_stipend, internship_period_stipend
+from .stipend_internship_benefits import (
+    BENEFIT_PHASES, BENEFIT_RATE_KEYS, BENEFIT_VARIANTS, COUNT_FIELDS, InternshipBenefitsDialog,
+    benefit_count_problem, benefit_overlap,
+)
 
 
 TITLE = "Planowanie stypendium stażowego"
 CALCULATION_KIND = "internship"
 BENEFIT_KEYS = ("benefit_grosze", "internship_percent")
+UNKNOWN_BENEFIT = "Nie potwierdzono, czy uczestnicy mają prawo do zasiłku."
 CONTRIBUTIONS = (
     ("pension_percent", "pension"),
     ("disability_percent", "disability"),
     ("accident_percent", "accident"),
 )
-MONEY_FIELDS = ("person", "stipends", "pension", "disability", "accident", "zus", "cost")
+MONEY_FIELDS = ("person", "stipends", "benefit_adjustment", "pension", "disability", "accident", "zus", "cost")
 COLUMNS = (ReportColumn("Miesiąc", 17), ReportColumn("Okres stażu", 26), ReportColumn("Dni", 7),
-           ReportColumn("Wymiar", 10), ReportColumn("Stypendium na osobę", 21, True),
-           ReportColumn("Stypendia razem", 18, True), ReportColumn("Emerytalna", 15, True),
+           ReportColumn("Wymiar", 10), ReportColumn("Na osobę (bez podwyższenia)", 27, True),
+           ReportColumn("Stypendia razem", 18, True), ReportColumn("Podwyższenie", 17, True),
+           ReportColumn("Emerytalna", 15, True),
            ReportColumn("Rentowa", 14, True), ReportColumn("Wypadkowa", 14, True),
            ReportColumn("ZUS razem", 16, True), ReportColumn("Łączny koszt", 17, True))
-LEGAL_BASIS = "Dz.U. 2026 poz. 1575, art. 118, 224 ust. 1 pkt 1, 235, 237 i 254."
+LEGAL_BASIS = "Dz.U. 2026 poz. 1575, art. 118, 224, 234 ust. 3 w zw. z art. 235, art. 237 i 254."
 
 
 def rate_change_days(store):
@@ -47,7 +53,8 @@ def rate_change_days(store):
                 snapshots.append(json.loads(snapshot))
             except json.JSONDecodeError:
                 continue
-    relevant = (*BENEFIT_KEYS, *(key for key, _ in CONTRIBUTIONS))
+    relevant = {*BENEFIT_KEYS, *(key for keys in BENEFIT_RATE_KEYS.values() for key in keys),
+                *(key for key, _ in CONTRIBUTIONS)}
     for rate in (*rates, *snapshots):
         if rate["key"] not in relevant:
             continue
@@ -60,21 +67,28 @@ def rate_change_days(store):
 def plan_month(store, month, inputs, changes):
     start, end = month["period_start"], month["period_end"]
     days = [start, *sorted(day for day in changes if start < day <= end)]
-    daily_rates = [store.rates_for(day, planning_fallback=True) for day in days]
+    daily_rates = {day: store.rates_for(day, planning_fallback=True) for day in days}
     used = {}
     issues = []
 
-    def rate_for(key):
-        rates = [values.get(key) for values in daily_rates]
-        if any(rate is None for rate in rates) or (
-                key == "accident_percent" and any(rate.get("estimated") for rate in rates)):
-            issues.append(f"Brak zatwierdzonej stawki „{RATE_LABELS[key]}” na cały okres w miesiącu.")
+    def rate_for(key, *, period=None):
+        if period:
+            first, last = period
+            rates = [daily_rates[max(day for day in days if day <= first)].get(key)]
+            rates.extend(daily_rates[day].get(key) for day in days if first < day <= last)
+        else:
+            rates = [values.get(key) for values in daily_rates.values()]
+        strict = period or key == "accident_percent"
+        if any(rate is None or (strict and rate.get("estimated")) for rate in rates):
+            message = f"Brak zatwierdzonej stawki „{RATE_LABELS[key]}” na cały okres w miesiącu."
+            if message not in issues:
+                issues.append(message)
             return None
         if len({Decimal(rate["value"]) for rate in rates}) > 1:
             issues.append(f"Zmiana stawki „{RATE_LABELS[key]}” w trakcie miesiąca. Sprawdź ten miesiąc oddzielnie.")
             return None
         estimated = any(rate.get("estimated") for rate in rates)
-        used[key] = rates[0] | {"estimated": estimated}
+        used[key] = rates[0] | {"estimated": estimated or used.get(key, {}).get("estimated", False)}
         if estimated:
             issues.append(f"Oszacowano „{RATE_LABELS[key]}” na podstawie ostatniej zatwierdzonej stawki.")
         return rates[0]["value"]
@@ -82,28 +96,62 @@ def plan_month(store, month, inputs, changes):
     benefit, percent = [rate_for(key) for key in BENEFIT_KEYS]
     amounts = dict.fromkeys(MONEY_FIELDS)
     hours, limit = Decimal(inputs["hours"]), inputs["limit"]
+    groups = inputs["benefit_groups"]
+    group_problem = benefit_count_problem(groups, inputs) if groups is not None else UNKNOWN_BENEFIT
+    benefit_incomplete = bool(group_problem)
+    overlaps = []
+    if group_problem:
+        issues.append(group_problem)
+    else:
+        for index, group in enumerate(groups, 1):
+            periods = benefit_overlap(group, month)
+            if periods is None:
+                issues.append(f"Grupa {index}. Uzupełnij okres i stawkę zasiłku.")
+                benefit_incomplete = True
+                continue
+            accepted = []
+            for first, last, key in periods:
+                floor = rate_for(key, period=(first, last))
+                if floor is None:
+                    benefit_incomplete = True
+                    continue
+                days_of_benefit = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
+                full_month = month["full_month"] and days_of_benefit == month["days"]
+                accepted.append((None if full_month else days_of_benefit, int(Decimal(floor))))
+            if accepted:
+                overlaps.append((group, tuple(accepted)))
+    adjusted_groups = []
     if benefit is not None and percent is not None:
         try:
-            person = internship_stipend(int(Decimal(benefit)), hours, limit, percent=percent,
-                                        days_in_period=None if month["full_month"] else month["days"])
-            amounts.update(person=person, stipends=person * inputs["participants"])
+            monthly = internship_monthly_stipend(int(Decimal(benefit)), hours, limit, percent=percent)
+            period_days = None if month["full_month"] else month["days"]
+            person = internship_period_stipend(monthly, period_days)
+            adjusted_groups = [(group, internship_period_stipend(monthly, period_days, benefit_periods=periods))
+                               for group, periods in overlaps]
+            increase = sum((amount - person) * group["participants"] for group, amount in adjusted_groups)
+            amounts.update(person=person, benefit_adjustment=increase if increase or not benefit_incomplete else None,
+                           stipends=person * inputs["participants"] + increase)
         except ValueError as error:
             issues.append(str(error))
     for key, field in CONTRIBUTIONS:
-        insured = inputs["accident_insured"] if field == "accident" else inputs["insured"]
+        count_key = "accident_insured" if field == "accident" else "insured"
+        insured = inputs[count_key]
         if insured == 0:
             amounts[field] = 0
         else:
             rate = rate_for(key)
             if rate is not None and amounts["person"] is not None:
-                amounts[field] = contribution_for_person(amounts["person"], rate) * insured
+                standard = contribution_for_person(amounts["person"], rate)
+                increase = sum((contribution_for_person(amount, rate) - standard) * group[count_key]
+                               for group, amount in adjusted_groups)
+                amounts[field] = standard * insured + increase
     components = [amounts[field] for _, field in CONTRIBUTIONS]
     if all(value is not None for value in components):
         amounts["zus"] = sum(components)
     if amounts["stipends"] is not None and amounts["zus"] is not None:
         amounts["cost"] = amounts["stipends"] + amounts["zus"]
     return month | amounts | {"dimension": f"{100 * hours / limit:.2f}".replace(".", ",") + " %",
-                              "issues": issues, "rates": used}
+                              "issues": issues, "rates": used, "benefit_incomplete": benefit_incomplete}
 
 
 def period_text(row):
@@ -114,7 +162,8 @@ def period_text(row):
 
 def planned_total(rows, field):
     values = [row[field] for row in rows if row[field] is not None]
-    return (sum(values) if values else None, bool(rows) and len(values) == len(rows))
+    benefit_incomplete = any(row.get("benefit_incomplete") for row in rows)
+    return (sum(values) if values else None, bool(rows) and len(values) == len(rows) and not benefit_incomplete)
 
 
 def money_text(amount):
@@ -127,6 +176,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.store = StipendStore(store_path)
         self.back = back
         self.calculation_id = None
+        self.benefit_groups = None
         self.rows = []
         self.setObjectName("stipendInternshipPlanner")
         scroll = QScrollArea()
@@ -160,8 +210,9 @@ class StipendInternshipPlanner(StipendPlannerPage):
         header = self.schedule.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
-        for index, width in enumerate((94, 158, 43, 62, 126, 110, 89, 77, 90, 90, 98)):
+        for index, width in enumerate((94, 156, 43, 62, 169, 110, 102, 89, 77, 90, 90, 98)):
             header.resizeSection(index, width)
+        self.schedule.horizontalHeaderItem(6).setToolTip("Zwiększenie stypendiów ze względu na prawo do zasiłku")
         panel.layout_widget.layout().addWidget(self.schedule)
         root.addWidget(panel, 1)
 
@@ -251,6 +302,13 @@ class StipendInternshipPlanner(StipendPlannerPage):
             grid.setRowMinimumHeight(row, max(grid.rowMinimumHeight(row), field.sizeHint().height()))
             grid.addWidget(label, row, column)
             grid.addWidget(field, row, column + 1, 1, 3 if field is self.title else 1)
+        self.benefit_button = QPushButton("Prawo do zasiłku…")
+        self.benefit_button.setObjectName("secondaryAction")
+        self.benefit_button.clicked.connect(self.edit_benefits)
+        self.benefit_status = QLabel()
+        self.benefit_status.setObjectName("mutedText")
+        grid.addWidget(self.benefit_button, 5, 0)
+        grid.addWidget(self.benefit_status, 5, 1, 1, 3)
         panel.layout_widget.layout().addWidget(content, 0, Qt.AlignmentFlag.AlignTop)
         return panel
 
@@ -301,7 +359,8 @@ class StipendInternshipPlanner(StipendPlannerPage):
         return {"start": self.start.date().toString("yyyy-MM-dd"), "end": self.end.date().toString("yyyy-MM-dd"),
                 "title": self.title.text().strip(), "participants": self.participants.value(),
                 "hours": f"{self.hours.value():.2f}", "limit": self.limit.currentData(),
-                "insured": self.insured.value(), "accident_insured": self.accident_insured.value()}
+                "insured": self.insured.value(), "accident_insured": self.accident_insured.value(),
+                "benefit_groups": self.benefit_groups}
 
     def set_inputs(self, values):
         widgets = (self.start, self.end, self.limit, self.hours, self.participants, self.insured, self.accident_insured)
@@ -318,6 +377,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.insured.setValue(values["insured"])
         self.accident_insured.setMaximum(self.insured.value())
         self.accident_insured.setValue(values["accident_insured"])
+        self.benefit_groups = values.get("benefit_groups")
         for blocker in blockers:
             blocker.unblock()
 
@@ -328,20 +388,34 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.rows = [plan_month(self.store, month, inputs, changes) for month in periods]
         self.render()
 
+    def edit_benefits(self):
+        dialog = InternshipBenefitsDialog(self, self.inputs())
+        if dialog.exec():
+            self.benefit_groups = dialog.groups
+            self.calculate()
+
     def render(self):
         self.schedule.setRowCount(len(self.rows) + 1)
+        if self.benefit_groups is None:
+            self.benefit_status.setText("Nie potwierdzono")
+        else:
+            eligible = sum(group["participants"] for group in self.benefit_groups)
+            self.benefit_status.setText(f"Osoby z prawem do zasiłku: {eligible}")
         incomplete = []
+        incomplete_benefit = []
         estimated = []
         for index, row in enumerate(self.rows):
             values = (row["label"].capitalize(), period_text(row), str(row["days"]), row["dimension"],
                       *(money_text(row[key]) for key in MONEY_FIELDS))
-            references = [f"{RATE_LABELS[key]} · {money_text(int(rate['value'])) if key == 'benefit_grosze' else rate['value'] + ' %'}"
+            references = [f"{RATE_LABELS[key]} · {money_text(int(rate['value'])) if key.endswith('_grosze') else rate['value'] + ' %'}"
                           for key, rate in row["rates"].items()]
             detail = "\n".join((*row["issues"], *references))
             for column, value in enumerate(values):
                 self._put(index, column, value, note=detail)
             if row["cost"] is None:
                 incomplete.append(row["label"])
+            if row.get("benefit_incomplete"):
+                incomplete_benefit.append(row["label"])
             if any(rate.get("estimated") for rate in row["rates"].values()):
                 estimated.append(row["label"])
         totals = ["RAZEM", "", str(sum(row["days"] for row in self.rows)), "", ""]
@@ -352,12 +426,16 @@ class StipendInternshipPlanner(StipendPlannerPage):
                 text = text + " (częściowo)" if total is not None else "niepełny" if field in ("zus", "cost") else "—"
             totals.append(text)
             if field in self.summary_labels:
+                if field == "cost" and incomplete_benefit and total is not None:
+                    text = f"{money_text(total)} (koszt niepełny)"
                 self.summary_labels[field].setText(text)
         for column, value in enumerate(totals):
             self._put(len(self.rows), column, value, total=True)
         status = []
         if incomplete:
             status.append(f"Braki w kalkulacji: {len(incomplete)} mies. Najedź na wiersz, aby zobaczyć szczegóły.")
+        if incomplete_benefit:
+            status.append(f"Niepełne dane o zasiłku: {len(incomplete_benefit)} mies. Pokazano obliczoną część kosztu.")
         if estimated:
             status.append(f"Ostatnie znane stawki użyto szacunkowo w {len(estimated)} mies.")
         self.notes.setText(" ".join(status) or "Wynik dla podanego planu stażu.")
@@ -398,7 +476,10 @@ class StipendInternshipPlanner(StipendPlannerPage):
         if data:
             self.calculation_id = calculation_id
             self.set_inputs(data["inputs"])
-            self.rows = data["rows"]
+            self.rows = [row if "benefit_adjustment" in row else row | {
+                "benefit_adjustment": None, "benefit_incomplete": True,
+                "issues": [*row["issues"], UNKNOWN_BENEFIT],
+            } for row in data["rows"]]
             self.render()
 
     def save_calculation(self):
@@ -406,7 +487,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         if not inputs["title"]:
             QMessageBox.warning(self, "Brak nazwy", "Podaj nazwę stażu.")
             return
-        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.7"}
+        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.8"}
         try:
             self.calculation_id = self.store.save_calculation(self.calculation_id, inputs["title"], inputs["start"],
                                                               inputs["end"], payload, kind=CALCULATION_KIND)
@@ -429,10 +510,28 @@ class StipendInternshipPlanner(StipendPlannerPage):
                     ("Wymiar tygodniowy", f"{inputs['hours'].replace('.', ',')} / {inputs['limit']} godz."),
                     ("Osoby ze składkami E/R", str(inputs["insured"])),
                     ("Osoby ze składką wypadkową", str(inputs["accident_insured"])),
+                    ("Prawo do zasiłku", self.benefit_status.text()),
+                    ("Grupy z prawem do zasiłku", self.benefit_report_details()),
+                    ("Kompletność", "Koszt niepełny" if not planned_total(self.rows, "cost")[1] else "Kompletna kalkulacja"),
                     ("Podstawa prawna stypendium", LEGAL_BASIS),
                     ("Braki i szacunki", "\n".join(f"{row['label']}: {' '.join(row['issues'])}"
                                                   for row in self.rows if row["issues"]) or "—"))
         return TableReport(TITLE, metadata, COLUMNS, rows, totals)
+
+    def benefit_report_details(self):
+        groups = self.benefit_groups or ()
+        return "\n".join(
+            f"{group['participants']} os. (E/R: {group['insured']}; wypadkowa: {group['accident_insured']}), "
+            f"{self.report_date(group['start'])} – {self.report_date(group['end'])}, "
+            f"{BENEFIT_VARIANTS.get(group['variant'], 'nieustalony rodzaj')}, "
+            f"{BENEFIT_PHASES.get(group['phase'], 'nieustalony okres stawki')}"
+            + (f" od {self.report_date(group['transition'])}" if group['phase'] == 'both' else "")
+            for group in groups
+        ) or "—"
+
+    @staticmethod
+    def report_date(value):
+        return display_date(date.fromisoformat(value)) if value else "nie podano"
 
     def export(self, extension):
         try:

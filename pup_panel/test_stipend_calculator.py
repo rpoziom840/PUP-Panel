@@ -23,6 +23,7 @@ from pup_panel.local_ocr import RecognizedRow, Word
 from pup_panel.official_stipend_rates import OfficialStipendRate
 from pup_panel.stipend_engine import internship_stipend
 from pup_panel.stipend_internship import StipendInternshipPlanner
+from pup_panel.stipend_internship_benefits import InternshipBenefitsDialog
 from pup_panel.stipend_rates import (RateEntryDialog, RateImportDialog, StipendRatesPage, display_rate_date, display_rate_value,
                                      display_timestamp, parse_rate_clipboard, parse_rate_ocr_records, recognize_rate_screenshot)
 
@@ -106,7 +107,8 @@ class StipendCalculatorTests(unittest.TestCase):
         self.store.add_rate("accident_percent", "1.10", "2031-05-01", "2031-05-31", status="Zatwierdzona")
         planner = StipendInternshipPlanner(store_path=self.db_path)
         planner.set_inputs({"start": "2031-05-20", "end": "2031-06-30", "title": "Fikcyjny staż",
-                            "participants": 2, "insured": 1, "accident_insured": 1, "hours": "40.00", "limit": 40})
+                            "participants": 2, "insured": 1, "accident_insured": 1, "hours": "40.00", "limit": 40,
+                            "benefit_groups": []})
         planner.calculate()
         first, second = planner.rows
         self.assertEqual(first["days"], 12)
@@ -143,6 +145,79 @@ class StipendCalculatorTests(unittest.TestCase):
             verify_report(output, extension)
         reopened.close()
         planner.close()
+
+    def internship_with_benefit_fixtures(self, **overrides):
+        rates = {"benefit_grosze": "1000", "benefit_after_90_grosze": "700",
+                 "benefit_increased_grosze": "1200", "benefit_increased_after_90_grosze": "840",
+                 "internship_percent": "160", "pension_percent": "19", "disability_percent": "7",
+                 "accident_percent": "1"}
+        for key, value in rates.items():
+            self.store.add_rate(key, value, "2032-01-01", "2032-04-30", status="Zatwierdzona")
+        planner = StipendInternshipPlanner(store_path=self.db_path)
+        planner.set_inputs({"start": "2032-02-01", "end": "2032-02-29", "title": "Fikcyjny staż",
+                            "participants": 3, "insured": 2, "accident_insured": 1,
+                            "hours": "20.00", "limit": 40} | overrides)
+        planner.calculate()
+        self.addCleanup(planner.close)
+        return planner
+
+    @staticmethod
+    def benefit_group(**overrides):
+        return {"participants": 1, "insured": 1, "accident_insured": 1, "start": "2032-02-01",
+                "end": "2032-02-29", "variant": "increased", "phase": "first", "transition": None} | overrides
+
+    def test_internship_benefit_floor_groups_insurance_and_reports(self):
+        high = self.benefit_group()
+        partial = self.benefit_group(insured=0, accident_insured=0, variant="basic",
+                                     start="2032-02-10", end="2032-02-19")
+        planner = self.internship_with_benefit_fixtures(benefit_groups=[high, partial])
+        row = planner.rows[0]
+        self.assertEqual((row["person"], row["stipends"], row["benefit_adjustment"]), (80000, 286670, 46670))
+        self.assertEqual((row["pension"], row["disability"], row["accident"], row["cost"]), (38000, 14000, 1200, 339870))
+        self.assertFalse(row["benefit_incomplete"])
+        planner.save_calculation()
+        planner.open_saved(1)
+        self.assertEqual(planner.benefit_groups, [high, partial])
+        self.assertEqual(planner.rows[0], row)
+        for extension in ("xlsx", "pdf"):
+            output = self.db_path.with_suffix(f".{extension}")
+            write_report(output, planner.report(), extension)
+            verify_report(output, extension)
+
+    def test_internship_benefit_phase_transition_and_end(self):
+        group = self.benefit_group(start="2032-01-01", end="2032-04-10", variant="basic",
+                                   phase="both", transition="2032-03-16")
+        planner = self.internship_with_benefit_fixtures(start="2032-03-01", end="2032-04-30",
+                                                         benefit_groups=[group])
+        self.assertEqual([row["stipends"] for row in planner.rows], [250000, 240000])
+        self.assertEqual([row["benefit_adjustment"] for row in planner.rows], [10000, 0])
+        self.assertTrue(all(not row["benefit_incomplete"] for row in planner.rows))
+
+    def test_internship_unknown_benefit_is_incomplete_and_keeps_base_result(self):
+        planner = self.internship_with_benefit_fixtures(benefit_groups=[self.benefit_group(end=None)])
+        self.assertEqual(planner.rows[0]["stipends"], 240000)
+        self.assertIsNone(planner.rows[0]["benefit_adjustment"])
+        self.assertIn("koszt niepełny", planner.summary_labels["cost"].text())
+        self.assertEqual(dict(planner.report().metadata)["Kompletność"], "Koszt niepełny")
+
+        dialog = InternshipBenefitsDialog(planner, planner.inputs())
+        dialog.none.setChecked(True)
+        dialog.apply_groups()
+        self.assertEqual(dialog.groups, [])
+        planner.benefit_groups = dialog.groups
+        planner.calculate()
+        self.assertFalse(planner.rows[0]["benefit_incomplete"])
+        self.assertEqual(planner.rows[0]["benefit_adjustment"], 0)
+        self.assertNotIn("niepełny", planner.summary_labels["cost"].text())
+
+    def test_internship_missing_approved_allowance_does_not_use_expired_rate(self):
+        group = self.benefit_group(start="2032-05-01", end="2032-05-31", phase="later", insured=0, accident_insured=0)
+        planner = self.internship_with_benefit_fixtures(start="2032-05-01", end="2032-05-31",
+                                                         benefit_groups=[group], insured=0, accident_insured=0)
+        self.assertTrue(planner.rows[0]["benefit_incomplete"])
+        self.assertEqual(planner.rows[0]["stipends"], 240000)
+        self.assertNotIn("benefit_increased_after_90_grosze", planner.rows[0]["rates"])
+        self.assertIn("Podwyższona kwota zasiłku po pierwszych 90 dniach", " ".join(planner.rows[0]["issues"]))
 
     def seed_rates(self):
         for key, value in (("benefit_grosze", "1662,00"), ("training_percent", "120"),

@@ -232,7 +232,7 @@ class Panel(QMainWindow):
         for tile, index in zip(planning_page.findChildren(Tile), self.planning_destination_indexes):
             tile.clicked.connect(lambda checked=False, target=index: self.navigate(target))
 
-        footer = QLabel("PUP Panel  •  v0.3.7     |     Prototyp lokalny — bez danych klientów")
+        footer = QLabel("PUP Panel  •  v0.3.8     |     Prototyp lokalny — bez danych klientów")
         footer.setStyleSheet("font-size:12px;color:#93acbf;")
         shell.addWidget(footer)
         self.animation = QVariantAnimation(self)

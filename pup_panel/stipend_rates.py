@@ -57,7 +57,7 @@ def _normalized_label(label):
 def _known_key(label):
     normalized = " " + _normalized_label(label) + " "
     if re.search(r"\bpo (?:pierwszych )?90 dniach\b", normalized):
-        return "benefit_after_90_grosze"
+        return "benefit_increased_after_90_grosze" if " podwyzszona " in normalized else "benefit_after_90_grosze"
     aliases = {
         "benefit_grosze": ("podstawowa kwota zasiłku", "kwota zasiłku"),
         "training_amount_grosze": ("kwota stypendium szkoleniowego",),
