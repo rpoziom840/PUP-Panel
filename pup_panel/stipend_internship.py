@@ -9,8 +9,8 @@ from PySide6.QtCore import QDate, QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .report_export import ReportColumn, TableReport, export_report_file, format_amount
@@ -180,6 +180,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.rows = []
         self.setObjectName("stipendInternshipPlanner")
         scroll = QScrollArea()
+        scroll.setObjectName("internshipScroll")
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         outer = QVBoxLayout(self)
@@ -189,15 +190,18 @@ class StipendInternshipPlanner(StipendPlannerPage):
         content.setObjectName("internshipContent")
         scroll.setWidget(content)
         root = QVBoxLayout(content)
-        root.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
-        root.addLayout(self._toolbar())
+        root.addWidget(self._toolbar())
 
-        top = QHBoxLayout()
+        upper = QWidget()
+        upper.setObjectName("internshipUpper")
+        upper.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        top = QHBoxLayout(upper)
+        top.setContentsMargins(0, 0, 0, 0)
         top.addWidget(self._parameters(), 55)
         top.addWidget(self._summary(), 45)
-        root.addLayout(top)
+        root.addWidget(upper)
 
         panel = self._panel("Harmonogram miesięczny", "internshipSchedulePanel")
         self.schedule = QTableWidget(0, len(COLUMNS))
@@ -239,11 +243,16 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.clear_form()
 
     def _toolbar(self):
-        bar = QHBoxLayout()
+        toolbar = QWidget()
+        toolbar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        bar = QHBoxLayout(toolbar)
+        bar.setContentsMargins(0, 0, 0, 0)
         back = self._action("Powrót", "back.svg")
         back.clicked.connect(self.go_back)
         bar.addWidget(back)
-        heading = QVBoxLayout()
+        description = QWidget()
+        heading = QVBoxLayout(description)
+        heading.setContentsMargins(0, 0, 0, 0)
         title = QLabel(TITLE)
         title.setObjectName("pageTitle")
         heading.addWidget(title)
@@ -253,7 +262,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.saved_combo = QComboBox()
         self.saved_combo.setMaximumWidth(260)
         heading.addWidget(self.saved_combo)
-        bar.addLayout(heading, 1)
+        bar.addWidget(description, 1)
         for text, icon, callback in (
                 ("Stawki\ni wskaźniki", "rates.svg", self.open_rates),
                 ("Wyczyść", "clear.svg", self.clear_form),
@@ -262,7 +271,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
             button = self._action(text, icon)
             button.clicked.connect(callback)
             bar.addWidget(button)
-        return bar
+        return toolbar
 
     def _parameters(self):
         panel = self._panel("Parametry stażu", "internshipParameters")
@@ -320,9 +329,10 @@ class StipendInternshipPlanner(StipendPlannerPage):
                                                             ACCENT if field == "cost" else RAIL,
                                                             emphasis=field == "cost")
         self.notes = QLabel()
-        self.notes.setWordWrap(True)
+        self.notes.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.notes.setObjectName("mutedText")
         panel.layout_widget.layout().addWidget(self.notes)
+        panel.layout_widget.layout().addStretch()
         return panel
 
     def dates_changed(self, *_):
@@ -419,26 +429,34 @@ class StipendInternshipPlanner(StipendPlannerPage):
             if any(rate.get("estimated") for rate in row["rates"].values()):
                 estimated.append(row["label"])
         totals = ["RAZEM", "", str(sum(row["days"] for row in self.rows)), "", ""]
+        total_details = {}
         for field in MONEY_FIELDS[1:]:
             total, complete = planned_total(self.rows, field)
             text = money_text(total)
             if not complete:
-                text = text + " (częściowo)" if total is not None else "niepełny" if field in ("zus", "cost") else "—"
+                total_details[field] = "Wynik częściowy. Szczegóły w podpowiedziach wierszy."
+                if total is None and field in ("zus", "cost"):
+                    text = "niepełny"
             totals.append(text)
             if field in self.summary_labels:
+                if total is not None and not complete:
+                    text = f"{text} (częściowo)"
                 if field == "cost" and incomplete_benefit and total is not None:
                     text = f"{money_text(total)} (koszt niepełny)"
                 self.summary_labels[field].setText(text)
+        notes_by_column = {index + 4: total_details.get(field, "") for index, field in enumerate(MONEY_FIELDS)}
         for column, value in enumerate(totals):
-            self._put(len(self.rows), column, value, total=True)
+            self._put(len(self.rows), column, value, note=notes_by_column.get(column, ""), total=True)
         status = []
         if incomplete:
-            status.append(f"Braki w kalkulacji: {len(incomplete)} mies. Najedź na wiersz, aby zobaczyć szczegóły.")
+            status.append(f"Braki w kosztach: {len(incomplete)} mies.")
         if incomplete_benefit:
-            status.append(f"Niepełne dane o zasiłku: {len(incomplete_benefit)} mies. Pokazano obliczoną część kosztu.")
+            status.append(f"Niepełne dane o zasiłku: {len(incomplete_benefit)} mies.")
         if estimated:
-            status.append(f"Ostatnie znane stawki użyto szacunkowo w {len(estimated)} mies.")
-        self.notes.setText(" ".join(status) or "Wynik dla podanego planu stażu.")
+            status.append(f"Stawki szacunkowe: {len(estimated)} mies.")
+        self.notes.setText("\n".join(status) or "Wynik dla podanego planu stażu.")
+        self.notes.setToolTip("Szczegóły braków i użytych stawek są dostępne po najechaniu na wiersz harmonogramu."
+                              if status else "")
 
     def _put(self, row, column, text, *, note="", total=False):
         item = QTableWidgetItem(text)
@@ -487,12 +505,12 @@ class StipendInternshipPlanner(StipendPlannerPage):
         if not inputs["title"]:
             QMessageBox.warning(self, "Brak nazwy", "Podaj nazwę stażu.")
             return
-        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.8"}
+        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.9"}
         try:
             self.calculation_id = self.store.save_calculation(self.calculation_id, inputs["title"], inputs["start"],
                                                               inputs["end"], payload, kind=CALCULATION_KIND)
             self.reload_saved()
-            self.notes.setText(self.notes.text() + " Zapisano lokalnie.")
+            self.notes.setText(self.notes.text() + "\nZapisano lokalnie.")
         except (OSError, sqlite3.Error) as error:
             QMessageBox.warning(self, "Nie zapisano kalkulacji", str(error))
 

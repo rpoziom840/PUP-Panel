@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QDate, QEventLoop, QMimeData, QTimer, Qt
+from PySide6.QtCore import QDate, QEventLoop, QMimeData, QPoint, QTimer, Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QScrollArea, QWidget
 
 from pup_panel.report_export import TableReport, ReportColumn, verify_report, write_report
 from pup_panel.stipend_calculator import (
@@ -218,6 +218,32 @@ class StipendCalculatorTests(unittest.TestCase):
         self.assertEqual(planner.rows[0]["stipends"], 240000)
         self.assertNotIn("benefit_increased_after_90_grosze", planner.rows[0]["rates"])
         self.assertIn("Podwyższona kwota zasiłku po pierwszych 90 dniach", " ".join(planner.rows[0]["issues"]))
+
+    def test_internship_form_and_schedule_fit_after_resizing_and_editing(self):
+        from pup_panel.ui_theme import stylesheet
+
+        planner = StipendInternshipPlanner(store_path=self.db_path)
+        planner.setStyleSheet(stylesheet())
+        self.addCleanup(planner.close)
+        scroll = planner.findChild(QScrollArea, "internshipScroll")
+        upper = planner.findChild(QWidget, "internshipUpper")
+        viewport = scroll.viewport()
+        planner.resize(840, 480)
+        planner.show()
+        self.app.processEvents()
+        self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
+        scroll.ensureWidgetVisible(planner.benefit_button)
+        self.assertTrue(viewport.rect().contains(planner.benefit_button.mapTo(viewport, QPoint(0, 0))))
+
+        planner.resize(1820, 860)
+        planner.title.setText("Fikcyjny staż")
+        planner.calculate()
+        planner.save_calculation()
+        planner.open_saved(1)
+        self.app.processEvents()
+        self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+        self.assertLess(upper.height(), 400)
+        self.assertTrue(viewport.rect().contains(planner.schedule.mapTo(viewport, QPoint(0, 0))))
 
     def seed_rates(self):
         for key, value in (("benefit_grosze", "1662,00"), ("training_percent", "120"),
