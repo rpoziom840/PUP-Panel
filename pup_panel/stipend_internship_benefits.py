@@ -83,6 +83,7 @@ class InternshipBenefitsDialog(QDialog):
         super().__init__(parent)
         self.inputs = inputs
         self.groups = inputs["benefit_groups"]
+        self.setObjectName("internshipBenefitsDialog")
         self.setWindowTitle("Prawo do zasiłku podczas stażu")
         self.resize(1060, 350)
         layout = QVBoxLayout(self)
@@ -96,7 +97,7 @@ class InternshipBenefitsDialog(QDialog):
         self.table.setHorizontalHeaderLabels(("Osoby", "Z E/R", "Z wypadkową", "Prawo od", "Prawo do",
                                               "Rodzaj zasiłku", "Okres stawki", "Po 90 dniach od"))
         self.table.verticalHeader().setDefaultSectionSize(38)
-        for column, width in enumerate((58, 64, 97, 113, 113, 173, 194, 120)):
+        for column, width in enumerate((60, 64, 97, 124, 124, 173, 194, 132)):
             self.table.setColumnWidth(column, width)
         layout.addWidget(self.table)
         actions = QHBoxLayout()

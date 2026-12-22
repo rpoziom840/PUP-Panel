@@ -17,7 +17,8 @@ def stylesheet():
     up_arrow = (icon_root / "chevron-up.svg").as_posix()
     return f"""
         QWidget {{ color:{p['text']}; font-family:'Segoe UI'; }}
-        QMainWindow, QWidget#root, QWidget#tileGrid, QWidget#internshipContent, QScrollArea {{ background:{p['background']}; }}
+        QMainWindow, QWidget#root, QWidget#tileGrid, QWidget#internshipContent,
+        QWidget#stipendInternshipPlanner, QDialog#internshipBenefitsDialog, QScrollArea {{ background:{p['background']}; }}
         QLabel#pageTitle {{ font-size:29px; font-weight:650; }}
         QLabel#pageSubtitle, QLabel#mutedText {{ color:{p['muted']}; }}
         QWidget[panel="true"], QWidget#trainingSummary, QWidget#costCard {{
