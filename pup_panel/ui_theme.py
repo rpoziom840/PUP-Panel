@@ -17,7 +17,7 @@ def stylesheet():
     up_arrow = (icon_root / "chevron-up.svg").as_posix()
     return f"""
         QWidget {{ color:{p['text']}; font-family:'Segoe UI'; }}
-        QMainWindow, QWidget#root, QWidget#tileGrid, QScrollArea {{ background:{p['background']}; }}
+        QMainWindow, QWidget#root, QWidget#tileGrid, QWidget#internshipContent, QScrollArea {{ background:{p['background']}; }}
         QLabel#pageTitle {{ font-size:29px; font-weight:650; }}
         QLabel#pageSubtitle, QLabel#mutedText {{ color:{p['muted']}; }}
         QWidget[panel="true"], QWidget#trainingSummary, QWidget#costCard {{
@@ -35,19 +35,20 @@ def stylesheet():
         QPushButton#primaryAction {{ background:{p['accent']}; border-color:{p['accent']}; font-weight:650; }}
         QPushButton#primaryAction:hover {{ background:#4A96EC; }}
         QPushButton#secondaryAction {{ font-weight:600; }}
-        QLineEdit, QComboBox, QSpinBox, QDateEdit {{ background:#111A28; color:{p['text']};
+        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {{ background:#111A28; color:{p['text']};
             border:1px solid #40556F; border-radius:5px; padding:5px 8px; min-height:23px; }}
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus {{ border-color:{p['accent']}; }}
-        QSpinBox, QDateEdit {{ padding-right:25px; }}
-        QSpinBox::up-button, QSpinBox::down-button, QDateEdit::drop-down, QComboBox::drop-down {{
+        QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus {{ border-color:{p['accent']}; }}
+        QSpinBox, QDoubleSpinBox, QDateEdit {{ padding-right:25px; }}
+        QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
+        QDateEdit::drop-down, QComboBox::drop-down {{
             subcontrol-origin:border; subcontrol-position:right; width:22px;
             background:#192537; border-left:1px solid #29394D; }}
-        QSpinBox::up-button {{ subcontrol-position:right top; height:13px; }}
-        QSpinBox::down-button {{ subcontrol-position:right bottom; height:13px; }}
-        QSpinBox::up-arrow {{ image:url("{up_arrow}"); width:10px; height:10px; }}
-        QSpinBox::down-arrow, QDateEdit::down-arrow, QComboBox::down-arrow {{
+        QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-position:right top; height:13px; }}
+        QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position:right bottom; height:13px; }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image:url("{up_arrow}"); width:10px; height:10px; }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateEdit::down-arrow, QComboBox::down-arrow {{
             image:url("{down_arrow}"); width:10px; height:10px; }}
-        QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDateEdit::drop-down:hover,
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover, QDateEdit::drop-down:hover,
         QComboBox::drop-down:hover {{ background:#20334C; }}
         QComboBox QAbstractItemView {{ background:{p['panel']}; color:{p['text']};
             selection-background-color:{p['accent']}; }}

@@ -1,4 +1,4 @@
-# PUP Panel 0.3.6
+# PUP Panel 0.3.7
 Prototyp aplikacji okienkowej dla Powiatowego Urzędu Pracy w Policach.
 Trzy aktywne kafelki prowadzą do osobnych ekranów z krótką animacją skalowania i przenikania przy otwieraniu oraz możliwością powrotu do panelu. W module „Angażowanie środków” można prowadzić lokalną ewidencję zadań, limitów i wydatków według roku i źródła finansowania. Każda para rok–źródło zaczyna od sześciu domyślnych zadań. Zadania są uporządkowane według zapisanej liczby porządkowej. Kliknięcie nazwy otwiera niezależny arkusz zadania, a dwuklik nazwy w nagłówku umożliwia jej zmianę. W arkuszu „Szkolenia – faktury” można edytować pozycje i okresy szkoleń oraz zaznaczać płatności. Zaangażowanie i wydatki z ewidencji aktualizują się na podstawie arkusza „Szkolenia – faktury”. Zestawienie pokazuje wydatki z ewidencji, datę ich aktualizacji oraz różnice względem limitu. Termin szkolenia można edytować za pomocą kalendarza. Excel i PDF są dostępne w zestawieniu i w arkuszach szczegółowych. Baza SQLite znajduje się w katalogu danych lokalnych użytkownika, w pliku `PUP Panel/funds.sqlite3`. Pozostałe moduły są ekranami prototypowymi.
 
@@ -13,6 +13,13 @@ Aplikacja nie pobiera zależności podczas uruchomienia. Nie zawiera funkcji sie
 Po skopiowaniu obrazu do schowka wybierz Wklej dane lub Porównaj dane. Aplikacja używa systemowego OCR Windows z zainstalowanymi lokalnie danymi językowymi. Wiersze należy sprawdzić, poprawić i zaznaczyć przed zatwierdzeniem. Przyciski są dostępne w widokach szczegółowych. W arkuszach bez zdefiniowanego układu ręcznie potwierdzone pozycje są zapisywane jako identyfikator, opis i kwota. Porównanie pozwala dołączyć kilka zrzutów i nie zapisuje zmian. Obrazy są przetwarzane w pamięci, a w bazie przechowywane są wyłącznie zatwierdzone dane.
 
 ## Historia zmian
+
+### 0.3.7
+
+- W planowaniu stypendiów dostępne są kalkulatory szkolenia i stażu. Z menu usunięto rozliczanie stypendium oraz bon na kształcenie.
+- Kalkulator stażowy szacuje świadczenie dla grupy o stałym wymiarze tygodniowym, z normą 40 lub 35 godzin. Stosuje miesięczne stawki z centralnej bazy i pokazuje proporcję za niepełny miesiąc.
+- Składki emerytalne, rentowe i wypadkowe zależą od wskazanej liczby ubezpieczonych. Aplikacja sygnalizuje brak zatwierdzonych stawek, a wynik stypendium wyświetla oddzielnie.
+- Zapisane kalkulacje szkoleniowe i stażowe mają oddzielne listy. Kalkulację stażu można też wyeksportować do Excel i PDF.
 
 ### 0.3.6
 

@@ -21,6 +21,8 @@ from pup_panel.stipend_calculator import (
 )
 from pup_panel.local_ocr import RecognizedRow, Word
 from pup_panel.official_stipend_rates import OfficialStipendRate
+from pup_panel.stipend_engine import internship_stipend
+from pup_panel.stipend_internship import StipendInternshipPlanner
 from pup_panel.stipend_rates import (RateEntryDialog, RateImportDialog, StipendRatesPage, display_rate_date, display_rate_value,
                                      display_timestamp, parse_rate_clipboard, parse_rate_ocr_records, recognize_rate_screenshot)
 
@@ -86,6 +88,61 @@ class StipendCalculatorTests(unittest.TestCase):
         current = reopened.rates_for("2041-07-01")
         self.assertEqual(current["benefit_grosze"]["value"], "122222")
         self.assertEqual(current["pension_percent"]["value"], "15.55")
+
+    def test_internship_stipend_full_shortened_norm_and_partial_month(self):
+        self.assertEqual(internship_stipend(111111, 40, 40, percent=160), 177780)
+        self.assertEqual(internship_stipend(111111, 35, 35, percent=160), 177780)
+        self.assertEqual(internship_stipend(111111, 25, 35, percent=160), 126990)
+        self.assertEqual(internship_stipend(111111, 40, 40, percent=160, days_in_period=13), 77040)
+        with self.assertRaises(ValueError):
+            internship_stipend(111111, 19, 40, percent=160)
+
+    def test_internship_uses_each_months_rates_and_handles_missing_accident_rate(self):
+        for key, value in (("benefit_grosze", "1000"), ("internship_percent", "160"),
+                           ("pension_percent", "19"), ("disability_percent", "7")):
+            end = "2031-05-31" if key == "benefit_grosze" else ""
+            self.store.add_rate(key, value, "2031-05-01", end, status="Zatwierdzona")
+        self.store.add_rate("benefit_grosze", "1200", "2031-06-01", "", status="Zatwierdzona")
+        self.store.add_rate("accident_percent", "1.10", "2031-05-01", "2031-05-31", status="Zatwierdzona")
+        planner = StipendInternshipPlanner(store_path=self.db_path)
+        planner.set_inputs({"start": "2031-05-20", "end": "2031-06-30", "title": "Fikcyjny staż",
+                            "participants": 2, "insured": 1, "accident_insured": 1, "hours": "40.00", "limit": 40})
+        planner.calculate()
+        first, second = planner.rows
+        self.assertEqual(first["days"], 12)
+        self.assertEqual((first["person"], first["stipends"], first["pension"], first["accident"]),
+                         (64000, 128000, 12160, 704))
+        self.assertEqual(second["stipends"], 384000)
+        self.assertEqual(second["disability"], 13440)
+        self.assertIsNone(second["accident"])
+        self.assertIsNone(second["cost"])
+        self.assertIn("częściowo", planner.summary_labels["cost"].text())
+        planner.accident_insured.setValue(0)
+        self.assertEqual(planner.rows[1]["cost"], 433920)
+        planner.close()
+
+    def test_internship_saved_snapshot_is_separate_from_training_and_exports(self):
+        for key, value in (("benefit_grosze", "1250"), ("internship_percent", "160")):
+            self.store.add_rate(key, value, "2032-01-01", "", status="Zatwierdzona")
+        self.store.save_calculation(None, "Fikcyjne szkolenie", "2032-02-01", "2032-02-29", {"type": "szkolenie"})
+        planner = StipendInternshipPlanner(store_path=self.db_path)
+        planner.set_inputs({"start": "2032-02-01", "end": "2032-02-29", "title": "Fikcyjny staż",
+                            "participants": 3, "insured": 0, "accident_insured": 0, "hours": "20.00", "limit": 40})
+        planner.calculate()
+        self.assertEqual(planner.rows[0]["days"], 29)
+        self.assertEqual(planner.rows[0]["cost"], 300000)
+        planner.save_calculation()
+        self.assertEqual(self.store.calculations()[0]["title"], "Fikcyjne szkolenie")
+        self.assertEqual(self.store.calculations(kind="internship")[0]["title"], "Fikcyjny staż")
+        reopened = StipendInternshipPlanner(store_path=self.db_path)
+        reopened.open_saved(1)
+        self.assertEqual(reopened.rows, planner.rows)
+        for extension in ("xlsx", "pdf"):
+            output = self.db_path.with_suffix(f".{extension}")
+            write_report(output, reopened.report(), extension)
+            verify_report(output, extension)
+        reopened.close()
+        planner.close()
 
     def seed_rates(self):
         for key, value in (("benefit_grosze", "1662,00"), ("training_percent", "120"),

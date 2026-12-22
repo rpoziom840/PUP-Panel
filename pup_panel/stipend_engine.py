@@ -58,6 +58,22 @@ def contribution_for_person(stipend_grosze: int, rate_percent) -> int:
     return round_grosze(Decimal(int(stipend_grosze)) * dec(rate_percent) / Decimal(100))
 
 
+def internship_stipend(benefit_grosze: int, weekly_hours, weekly_limit: int, *,
+                       percent, days_in_period: int | None = None) -> int:
+    """Plan stażu o stałym wymiarze, art. 118, 235, 237 i 254 ustawy."""
+    hours, rate = dec(weekly_hours), dec(percent)
+    if weekly_limit not in (35, 40) or not 20 <= hours <= weekly_limit:
+        raise ValueError("Wymiar stażu musi mieścić się między 20 godzinami a właściwym maksimum tygodniowym.")
+    if benefit_grosze < 0 or rate <= 0:
+        raise ValueError("Sprawdź kwotę podstawowego zasiłku i wskaźnik stypendium stażowego.")
+    if days_in_period is not None and not 1 <= days_in_period <= 30:
+        raise ValueError("Liczba dni niepełnego miesiąca musi mieścić się od 1 do 30.")
+    amount = Decimal(benefit_grosze) * rate * hours / (100 * weekly_limit)
+    if days_in_period is not None:
+        amount = amount * days_in_period / 30
+    return int((amount / 10).to_integral_value(rounding=ROUND_CEILING)) * 10
+
+
 def calculate_group(stipend_grosze: int, count: int, rates: dict) -> dict:
     """Calculate separately-rounded employer ZUS contributions for a group."""
     if count < 0:

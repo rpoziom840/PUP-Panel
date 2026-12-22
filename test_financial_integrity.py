@@ -146,10 +146,10 @@ class StipendNavigationTests(unittest.TestCase):
 
         hub = panel.stack.widget(panel.stipend_index)
         hub_tiles = hub.findChildren(Tile)
-        self.assertEqual(len(hub_tiles), 3)
+        self.assertEqual([tile.accessibleName() for tile in hub_tiles], ["Planowanie stypendium", "Stawki i wskaźniki"])
         hub_tiles[0].click()
         self.assertEqual(panel.stack.currentIndex(), panel.planning_index)
-        hub_tiles[2].click()
+        hub_tiles[1].click()
         self.assertEqual(panel.stack.currentIndex(), panel.stipend_rates_index)
         panel.stipend_rates_page = panel.stack.widget(panel.stipend_rates_index)
         panel.stipend_rates_page.go_back()
@@ -157,24 +157,17 @@ class StipendNavigationTests(unittest.TestCase):
 
         planning = panel.stack.widget(panel.planning_index)
         planning_tiles = planning.findChildren(Tile)
-        self.assertEqual(len(planning_tiles), 3)
+        self.assertEqual([tile.accessibleName() for tile in planning_tiles], ["Stypendium za szkolenie", "Stypendium stażowe"])
         for tile, index in zip(planning_tiles, panel.planning_destination_indexes):
             tile.click()
             self.assertEqual(panel.stack.currentIndex(), index)
             detail = panel.stack.currentWidget()
             expected_title = ("Planowanie stypendium szkoleniowego" if index == panel.planning_destination_indexes[0]
-                              else tile.accessibleName())
+                              else "Planowanie stypendium stażowego")
             self.assertIn(expected_title, [label.text() for label in detail.findChildren(QLabel)])
-            if index == panel.planning_destination_indexes[0]:
-                detail.findChild(QToolButton).click()
-            else:
-                detail.findChildren(QPushButton)[0].click()
+            detail.findChild(QToolButton).click()
             self.assertEqual(panel.stack.currentIndex(), panel.planning_index)
 
-        hub_tiles[1].click()
-        self.assertEqual(panel.stack.currentIndex(), panel.settlement_index)
-        panel.stack.widget(panel.settlement_index).findChildren(QPushButton)[0].click()
-        self.assertEqual(panel.stack.currentIndex(), panel.stipend_index)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,7 @@ RATE_UNITS = {
     "accident_percent": "%",
 }
 RATE_STATUSES = ("Zatwierdzona", "W edycji", "Archiwalna")
+CALCULATION_TABLES = {"training": "stipend_calculations", "internship": "stipend_internship_calculations"}
 POLISH_MONTHS = ("", "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
                  "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
 
@@ -163,11 +164,12 @@ class StipendStore:
             version_columns={row[1] for row in db.execute("PRAGMA table_info(stipend_rate_versions)")}
             if "display_name" not in version_columns:
                 db.execute("ALTER TABLE stipend_rate_versions ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
-            db.execute("""CREATE TABLE IF NOT EXISTS stipend_calculations (
-                id INTEGER PRIMARY KEY, title TEXT NOT NULL, start_date TEXT NOT NULL,
-                end_date TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL, version_no INTEGER NOT NULL DEFAULT 1,
-                previous_id INTEGER, engine_version TEXT NOT NULL DEFAULT '0.3.5')""")
+            for table in CALCULATION_TABLES.values():
+                db.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                    id INTEGER PRIMARY KEY, title TEXT NOT NULL, start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, version_no INTEGER NOT NULL DEFAULT 1,
+                    previous_id INTEGER, engine_version TEXT NOT NULL DEFAULT '0.3.5')""")
             calculation_columns={row[1] for row in db.execute("PRAGMA table_info(stipend_calculations)")}
             for name,declaration in (("version_no","INTEGER NOT NULL DEFAULT 1"),("previous_id","INTEGER"),("engine_version","TEXT NOT NULL DEFAULT '0.3.5'")):
                 if name not in calculation_columns:
@@ -415,27 +417,30 @@ class StipendStore:
                     selected[row["key"]] = row | {"estimated": True}
         return selected
 
-    def calculations(self):
+    def calculations(self, *, kind="training"):
+        table = CALCULATION_TABLES[kind]
         with self.connection() as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("SELECT id,title,start_date,end_date,updated_at,version_no,previous_id,engine_version FROM stipend_calculations ORDER BY updated_at DESC,id DESC")]
+            return [dict(row) for row in db.execute(f"SELECT id,title,start_date,end_date,updated_at,version_no,previous_id,engine_version FROM {table} ORDER BY updated_at DESC,id DESC")]
 
-    def save_calculation(self, calculation_id, title, start, end, payload):
+    def save_calculation(self, calculation_id, title, start, end, payload, *, kind="training"):
+        table = CALCULATION_TABLES[kind]
         stamp = datetime.now().isoformat(timespec="seconds")
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with self.connection() as db:
             version, previous_id = 1, None
             if calculation_id:
-                previous = db.execute("SELECT id,version_no FROM stipend_calculations WHERE id=?", (calculation_id,)).fetchone()
+                previous = db.execute(f"SELECT id,version_no FROM {table} WHERE id=?", (calculation_id,)).fetchone()
                 if previous:
                     previous_id, version = previous[0], int(previous[1] or 1) + 1
-            cur = db.execute("INSERT INTO stipend_calculations(title,start_date,end_date,payload,created_at,updated_at,version_no,previous_id,engine_version) VALUES(?,?,?,?,?,?,?,?,?)",
+            cur = db.execute(f"INSERT INTO {table}(title,start_date,end_date,payload,created_at,updated_at,version_no,previous_id,engine_version) VALUES(?,?,?,?,?,?,?,?,?)",
                              (title, start, end, encoded, stamp, stamp, version, previous_id, str(payload.get("engine_version", "0.3.5"))))
             return cur.lastrowid
 
-    def calculation(self, calculation_id):
+    def calculation(self, calculation_id, *, kind="training"):
+        table = CALCULATION_TABLES[kind]
         with self.connection() as db:
-            row = db.execute("SELECT payload FROM stipend_calculations WHERE id=?", (calculation_id,)).fetchone()
+            row = db.execute(f"SELECT payload FROM {table} WHERE id=?", (calculation_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
 
@@ -508,7 +513,61 @@ class RatesDialog(QDialog):
         self.value.clear(); self.basis.clear(); self.reload()
 
 
-class StipendTrainingPlanner(QWidget):
+class StipendPlannerPage(QWidget):
+    def _action(self, text, icon_name):
+        from pathlib import Path
+        from PySide6.QtCore import QSize
+
+        button = QToolButton()
+        button.setText(text)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        path = Path(__file__).parent / "assets" / "icons" / icon_name
+        if path.is_file():
+            button.setIcon(QIcon(str(path)))
+        button.setIconSize(QSize(25, 25))
+        button.setMinimumSize(74, 62)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setObjectName("toolbarTile")
+        return button
+
+    def _panel(self, title, name):
+        box = QWidget(); box.setObjectName(name)
+        box.setProperty("panel", True)
+        layout = QVBoxLayout(box); layout.setContentsMargins(16, 13, 16, 13); layout.setSpacing(10)
+        label = QLabel(title); label.setObjectName("sectionTitle"); label.setFixedHeight(label.sizeHint().height()); layout.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
+        box.layout_widget = box_layout = QWidget(); box_layout.setObjectName(name + "Content")
+        content = QVBoxLayout(box_layout); content.setContentsMargins(0, 0, 0, 0); content.setSpacing(8)
+        layout.addWidget(box_layout, 1)
+        return box
+
+    def _summary_card(self, parent, title, accent, emphasis=False):
+        card = QWidget(); card.setObjectName("costCard")
+        card.setProperty("emphasis", emphasis)
+        row = QHBoxLayout(card); row.setContentsMargins(13, 8, 13, 8)
+        caption = QLabel(title); caption.setObjectName("costCaption")
+        value = QLabel("—"); value.setObjectName("costValue"); value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(caption); row.addStretch(); row.addWidget(value)
+        parent.layout().addWidget(card)
+        return value
+
+    def go_back(self):
+        if self.back:
+            self.back()
+
+    def show_rate_register(self):
+        from .stipend_rates import StipendRatesPage
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Centralna baza stawek i wskaźników")
+        dialog.resize(1080, 620)
+        layout = QVBoxLayout(dialog)
+        page = StipendRatesPage(store_path=self.store.path)
+        page.back_tile.hide()
+        layout.addWidget(page)
+        dialog.exec()
+
+
+class StipendTrainingPlanner(StipendPlannerPage):
     """Ekran planowania; nawigacja powrotna jest wstrzykiwana przez Panel."""
     def __init__(self, parent=None, *, back=None, store_path=None):
         super().__init__(parent)
@@ -642,43 +701,6 @@ class StipendTrainingPlanner(QWidget):
         self.validate_counts()
         self.update_rate_note()
         self.rebuild_months(); self.reload_saved()
-
-    def _action(self, text, icon_name):
-        button = QToolButton(); button.setText(text); button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        path = self._icon_path(icon_name)
-        if path: button.setIcon(QIcon(str(path)))
-        from PySide6.QtCore import QSize
-        button.setIconSize(QSize(25, 25)); button.setMinimumSize(74, 62); button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setObjectName("toolbarTile"); return button
-
-    @staticmethod
-    def _icon_path(name):
-        from pathlib import Path
-        path = Path(__file__).parent / "assets" / "icons" / name
-        return path if path.is_file() else None
-
-    def _panel(self, title, name):
-        box = QWidget(); box.setObjectName(name)
-        box.setProperty("panel", True)
-        layout = QVBoxLayout(box); layout.setContentsMargins(16, 13, 16, 13); layout.setSpacing(10)
-        label = QLabel(title); label.setObjectName("sectionTitle"); label.setFixedHeight(label.sizeHint().height()); layout.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
-        box.layout_widget = box_layout = QWidget(); box_layout.setObjectName(name + "Content")
-        content = QVBoxLayout(box_layout); content.setContentsMargins(0, 0, 0, 0); content.setSpacing(8)
-        layout.addWidget(box_layout, 1)
-        return box
-
-    def _summary_card(self, parent, title, accent, emphasis=False):
-        card = QWidget(); card.setObjectName("costCard")
-        card.setProperty("emphasis", emphasis)
-        row = QHBoxLayout(card); row.setContentsMargins(13, 8, 13, 8)
-        caption = QLabel(title); caption.setObjectName("costCaption")
-        value = QLabel("—"); value.setObjectName("costValue"); value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(caption); row.addStretch(); row.addWidget(value)
-        parent.layout().addWidget(card)
-        return value
-
-    def go_back(self):
-        if self.back: self.back()
 
     def validate_counts(self):
         self.benefit_count.setMaximum(self.participants.value())
@@ -1187,11 +1209,7 @@ class StipendTrainingPlanner(QWidget):
             QMessageBox.warning(self, "Nie zapisano kalkulacji", str(error))
 
     def open_rates(self):
-        from .stipend_rates import StipendRatesPage
-        from PySide6.QtWidgets import QDialog, QVBoxLayout
-        dialog = QDialog(self); dialog.setWindowTitle("Centralna baza stawek i wskaźników"); dialog.resize(1080, 620)
-        layout = QVBoxLayout(dialog); page = StipendRatesPage(store_path=self.store.path)
-        page.back_tile.hide(); layout.addWidget(page); dialog.exec()
+        self.show_rate_register()
         self.rate_snapshot_by_key = {}
         self.update_rate_note(); self.reload_saved()
         self.calculate(show_messages=False)

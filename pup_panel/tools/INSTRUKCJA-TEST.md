@@ -14,3 +14,4 @@ W nowym profilu stawki startowe są już dostępne w „Sprawdź stypendium” �
 - Sprawdź zmianę daty zapłaty, checkbox „Zapłacono”, filtrowanie i eksport fikcyjnej tabeli do Excel oraz PDF.
 - W module „Sprawdź stypendium” otwórz „Stawki i wskaźniki”, wklej fikcyjny zrzut i sprawdź przypisanie kwot, dat oraz podgląd przed zapisem.
 - W kalkulatorze planowania wpisz fikcyjne parametry i sprawdź harmonogram miesięczny i komunikaty o brakujących stawkach.
+- W module „Planowanie stypendium” otwórz „Stypendium stażowe”. Porównaj maksymalny i skrócony wymiar, okres obejmujący część miesiąca oraz zmianę liczby osób ubezpieczonych. Zapisz kalkulację i otwórz ją ponownie.

@@ -8,6 +8,7 @@ from pup_panel.app_profile import test_directory
 from pup_panel.funds import FundsPage
 from pup_panel.modules import MODULES
 from pup_panel.stipend_calculator import StipendTrainingPlanner
+from pup_panel.stipend_internship import StipendInternshipPlanner
 from pup_panel.stipend_rates import StipendRatesPage
 from pup_panel.ui_theme import stylesheet
 
@@ -202,7 +203,6 @@ class Panel(QMainWindow):
                 content.addSpacing(18)
                 content.addWidget(self.make_tile_grid_widget((
                     ("Planowanie stypendium", "Szacowanie kosztów i zabezpieczenie środków", "stipend_plan", "#7054A2"),
-                    ("Rozliczanie stypendium", "Ustalenie należnej wysokości świadczenia", "stipend_settlement", "#7054A2"),
                     ("Stawki i wskaźniki", "Aktualizacja stawek i parametrów finansowych", "chart", "#7054A2"),
                 )), 1)
                 continue
@@ -215,44 +215,24 @@ class Panel(QMainWindow):
             "Planowanie stypendium", "Sprawdź stypendium", self.stipend_index,
             (
                 ("Stypendium za szkolenie", "Planowanie środków na szkolenie", "stipend_training"),
-                ("Stypendium – bon na kształcenie", "Planowanie środków dla bonu", "stipend_bon"),
                 ("Stypendium stażowe", "Planowanie środków na staż", "stipend_internship"),
             ),
         ))
-        self.settlement_index = self.stack.addWidget(self.make_placeholder_page(
-            "Rozliczanie stypendium", "Sprawdź stypendium", self.stipend_index,
-            "Widok przygotowany. Szczegółowy układ i zasady rozliczania zostaną ustalone w kolejnym etapie.",
-        ))
-        planning_destinations = (
-            ("Stypendium za szkolenie", "Planowanie stypendium", self.planning_index,
-             "Arkusz planowania stypendium za szkolenie zostanie opracowany w kolejnej aktualizacji."),
-            ("Stypendium – bon na kształcenie", "Planowanie stypendium", self.planning_index,
-             "Arkusz planowania stypendium dla bonu na kształcenie zostanie opracowany w kolejnej aktualizacji."),
-            ("Stypendium stażowe", "Planowanie stypendium", self.planning_index,
-             "Arkusz planowania stypendium stażowego zostanie opracowany w kolejnej aktualizacji."),
-        )
-        self.planning_destination_indexes = []
-        for destination_number, (title, parent_title, parent_index, message) in enumerate(planning_destinations):
-            if destination_number == 0:
-                planner = StipendTrainingPlanner(back=lambda: self.navigate(self.planning_index))
-                planner_index = self.stack.addWidget(planner)
-                self.planning_destination_indexes.append(planner_index)
-                continue
-            self.planning_destination_indexes.append(self.stack.addWidget(
-                self.make_placeholder_page(title, parent_title, parent_index, message)
-            ))
+        self.planning_destination_indexes = [
+            self.stack.addWidget(StipendTrainingPlanner(back=lambda: self.navigate(self.planning_index))),
+            self.stack.addWidget(StipendInternshipPlanner(back=lambda: self.navigate(self.planning_index))),
+        ]
         self.stipend_rates_index = self.stack.addWidget(
             StipendRatesPage(back=lambda: self.navigate(self.stipend_index)))
         stipend_page = self.stack.widget(self.stipend_index)
         stipend_tiles = stipend_page.findChildren(Tile)
         stipend_tiles[0].clicked.connect(lambda: self.navigate(self.planning_index))
-        stipend_tiles[1].clicked.connect(lambda: self.navigate(self.settlement_index))
-        stipend_tiles[2].clicked.connect(lambda: self.navigate(self.stipend_rates_index))
+        stipend_tiles[1].clicked.connect(lambda: self.navigate(self.stipend_rates_index))
         planning_page = self.stack.widget(self.planning_index)
         for tile, index in zip(planning_page.findChildren(Tile), self.planning_destination_indexes):
             tile.clicked.connect(lambda checked=False, target=index: self.navigate(target))
 
-        footer = QLabel("PUP Panel  •  v0.3.6     |     Prototyp lokalny — bez danych klientów")
+        footer = QLabel("PUP Panel  •  v0.3.7     |     Prototyp lokalny — bez danych klientów")
         footer.setStyleSheet("font-size:12px;color:#93acbf;")
         shell.addWidget(footer)
         self.animation = QVariantAnimation(self)
