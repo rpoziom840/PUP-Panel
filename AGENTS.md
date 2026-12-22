@@ -9,3 +9,4 @@ Aplikacja Windows, Python i PySide6, UI po polsku.
 - Nie oznaczaj prototypu jako gotowego do pracy produkcyjnej.
 
 - Po każdej aktualizacji uruchom najnowszą wersję aplikacji w widocznym oknie i pozostaw ją uruchomioną dla użytkownika.
+- Każdą wersję PUP Panel przekazywaną testerom przygotuj jako ZIP dla Windows x64 z PUP-Panel.exe i folderem _internal zawierającym Pythona oraz biblioteki. Sprawdź uruchomienie paczki po rozpakowaniu i dołącz instrukcję dla odbiorcy.

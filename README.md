@@ -185,3 +185,11 @@ Do budowania wystarczy Python x64 na Windows, zależności projektu i `PyInstall
 ```
 
 Gotowy ZIP pojawi się w `pup_panel/dist`. Rozpakuj go do osobnego katalogu i sprawdź `PUP-Panel.exe` zgodnie z `INSTRUKCJA.md`. Po sprawdzeniu opublikuj ZIP jako *pre-release* w GitHub Releases. Tester uruchamia plik EXE z rozpakowanego folderu, który zawiera bibliotekę Pythona i wszystkie wymagane pliki.
+
+Do przekazania odbiorcy zawsze wybierz plik PUP-Panel-…-Windows-x64.zip. Po rozpakowaniu wystarczy uruchomić PUP-Panel.exe. Dołączony folder _internal zawiera Pythona, PySide6 i pozostałe biblioteki. Zachowaj go obok EXE.
+
+Na przygotowanym komputerze możesz zbudować kolejną paczkę z katalogu projektu. Wybierz wolny numer testu.
+
+    .pup_panel	oolsZBUDUJ-PACZKE.bat v0.3.5-test.2
+
+Na GitHubie otwórz Actions → Paczka testowa Windows → Run workflow i wpisz numer wydania. Po udanym przebiegu ZIP pojawi się w szkicu Releases. Pobierz go, sprawdź na Windows i opublikuj wydanie. Udostępnij link do wydania albo cały ZIP.
