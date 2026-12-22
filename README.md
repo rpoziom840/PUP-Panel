@@ -190,6 +190,6 @@ Do przekazania odbiorcy zawsze wybierz plik PUP-Panel-…-Windows-x64.zip. Po ro
 
 Na przygotowanym komputerze możesz zbudować kolejną paczkę z katalogu projektu. Wybierz wolny numer testu.
 
-    .pup_panel	oolsZBUDUJ-PACZKE.bat v0.3.5-test.2
+    .\pup_panel\tools\ZBUDUJ-PACZKE.bat v0.3.5-test.2
 
 Na GitHubie otwórz Actions → Paczka testowa Windows → Run workflow i wpisz numer wydania. Po udanym przebiegu ZIP pojawi się w szkicu Releases. Pobierz go, sprawdź na Windows i opublikuj wydanie. Udostępnij link do wydania albo cały ZIP.
