@@ -60,7 +60,7 @@ class OptionalBenefitDate(QDateEdit):
         self.setDateRange(DATE_UNSET, QDate(2099, 12, 31))
         self.setCalendarPopup(True)
         self.setDisplayFormat("dd.MM.yyyy")
-        self.setSpecialValueText("Nie podano")
+        self.setSpecialValueText("—")
         self.setDate(QDate.fromString(value, "yyyy-MM-dd") if value else DATE_UNSET)
         self.setToolTip("Naciśnij Delete w polu daty, aby wyczyścić wartość.")
         self.calendarWidget().installEventFilter(self)
@@ -85,7 +85,7 @@ class InternshipBenefitsDialog(QDialog):
         self.groups = inputs["benefit_groups"]
         self.setObjectName("internshipBenefitsDialog")
         self.setWindowTitle("Prawo do zasiłku podczas stażu")
-        self.resize(1060, 350)
+        self.resize(1150, 350)
         layout = QVBoxLayout(self)
         instruction = QLabel("Wpisz dane ustalone przy rejestracji. Jeden wiersz obejmuje osoby z takim samym "
                              "okresem i rodzajem zasiłku. Puste daty lub niewybrana stawka oznaczają koszt niepełny.")
@@ -97,7 +97,7 @@ class InternshipBenefitsDialog(QDialog):
         self.table.setHorizontalHeaderLabels(("Osoby", "Z E/R", "Z wypadkową", "Prawo od", "Prawo do",
                                               "Rodzaj zasiłku", "Okres stawki", "Po 90 dniach od"))
         self.table.verticalHeader().setDefaultSectionSize(38)
-        for column, width in enumerate((60, 64, 97, 124, 124, 173, 194, 132)):
+        for column, width in enumerate((78, 78, 102, 150, 150, 173, 194, 150)):
             self.table.setColumnWidth(column, width)
         layout.addWidget(self.table)
         actions = QHBoxLayout()
