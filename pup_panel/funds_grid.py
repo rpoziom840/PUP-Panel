@@ -21,7 +21,8 @@ COLUMNS = (
 )
 POSITION, CODE, NAME, LIMIT, ENGAGED, ENGAGED_GAP, LEDGER, EXPENSE_GAP, NEXT_YEAR, UPDATED = range(len(COLUMNS))
 FIELDS = {POSITION: "position", CODE: "code", NAME: "name", LIMIT: "limit_grosze"}
-COMPUTED = {ENGAGED: "engaged_grosze", LEDGER: "ledger_grosze", UPDATED: "ledger_updated_at"}
+COMPUTED = {ENGAGED: "engaged_grosze", LEDGER: "ledger_grosze", NEXT_YEAR: "next_year_grosze",
+            UPDATED: "ledger_updated_at"}
 DIFFERENCES = (ENGAGED_GAP, EXPENSE_GAP)
 ALIGN_RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 DISPLAY = Qt.ItemDataRole.DisplayRole
@@ -125,6 +126,8 @@ class FundsModel(SheetModel):
                 return "Suma opłaconych pozycji arkusza szczegółowego."
             if section == EXPENSE_GAP:
                 return "Limit pomniejszony o wydatki z ewidencji."
+            if section == NEXT_YEAR:
+                return "Część zaangażowania zaplanowana na miesiące następnego roku."
         return super().headerData(section, orientation, role)
 
     def flags(self, index):
@@ -173,6 +176,8 @@ class FundsModel(SheetModel):
         if role not in (DISPLAY, EDIT):
             return None
         if value is None:
+            if draft and column == NAME and role == DISPLAY:
+                return "Wpisz nazwę nowego zadania"
             return "—" if role == DISPLAY and not draft and column >= LIMIT else ""
         if column < LIMIT:
             return str(value)
@@ -293,13 +298,15 @@ class FundsDelegate(QStyledItemDelegate):
 class FundsTable(QTableView):
     restricted_name_column = None
 
+    def is_draft(self, index):
+        proxy = self.model()
+        return index.isValid() and proxy.sourceModel().pinned_rank(proxy.mapToSource(index).row()) == 2
+
     def edit(self, index, trigger=None, event=None):
         if trigger is None:
             return super().edit(index)
-        if index.column() == self.restricted_name_column:
-            is_task = not self.model().sourceModel().pinned_rank(self.model().mapToSource(index).row())
-            if trigger == self.EditTrigger.EditKeyPressed or (
-                    is_task and trigger in (self.EditTrigger.DoubleClicked, self.EditTrigger.AnyKeyPressed)):
+        if index.column() == self.restricted_name_column and not self.is_draft(index):
+            if trigger in (self.EditTrigger.EditKeyPressed, self.EditTrigger.DoubleClicked, self.EditTrigger.AnyKeyPressed):
                 return False
         return super().edit(index, trigger, event)
 
@@ -308,10 +315,15 @@ class FundsTable(QTableView):
             self.copy_cells()
         elif event.matches(QKeySequence.StandardKey.Paste):
             self.paste_cells()
-        elif event.key() == Qt.Key.Key_F2 and self.currentIndex().column() == self.restricted_name_column:
+        elif (event.key() == Qt.Key.Key_F2 and self.currentIndex().column() == self.restricted_name_column
+              and not self.is_draft(self.currentIndex())):
             event.accept()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.move_down()
+            current = self.currentIndex()
+            if current.column() == self.restricted_name_column and self.is_draft(current):
+                self.edit(current)
+            else:
+                self.move_down()
         else:
             super().keyPressEvent(event)
 

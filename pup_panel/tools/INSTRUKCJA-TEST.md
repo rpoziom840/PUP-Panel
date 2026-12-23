@@ -6,13 +6,16 @@
 
 Aplikacja działa offline. Używaj tylko fikcyjnych danych i zrzutów. Lokalny OCR wymaga składnika rozpoznawania tekstu w Windows. Instrukcje dotyczące bibliotek są w folderze `Licencje`.
 
-W nowym profilu stawki startowe są już dostępne w „Sprawdź stypendium” → „Stawki i wskaźniki”. Źródło i podstawę zobaczysz po najechaniu na nazwę wskaźnika. Stopa wypadkowa z zestawienia ministerialnego ma status „W edycji” i wymaga potwierdzenia wartości właściwej dla urzędu.
+W nowym profilu stawki startowe są już dostępne w „Wylicz stypendium” → „Stawki i wskaźniki”. Źródło i podstawę zobaczysz po najechaniu na nazwę wskaźnika. Stopa 0,67% potwierdzona dla PUP w Policach obejmuje okres od 1 kwietnia 2026 r. do 31 marca 2027 r.
 
 ## Co sprawdzić
 
-- Otwórz „Angażowanie środków” i arkusz „Szkolenia – faktury”. Wpisz fikcyjną pozycję, zapisz ją, zamknij aplikację i sprawdź po ponownym otwarciu, czy pozycja pozostała w tabeli.
+- Sprawdź kolejność kafelków w panelu. „Monitoring uczestników” i „Monitoring ofert pracy” są dostępne jako zapowiedzi.
+- W „Angażowaniu środków” kliknij „Dodaj zadanie”, wpisz fikcyjną nazwę, a z menu prawego przycisku wybierz układ „Faktury”. Dodaj fikcyjną pozycję w szczegółach i sprawdź sumy po powrocie do zestawienia. Otwórz aplikację ponownie, aby sprawdzić zapis.
 - Sprawdź zmianę daty zapłaty, checkbox „Zapłacono”, filtrowanie i eksport fikcyjnej tabeli do Excel oraz PDF.
-- W module „Sprawdź stypendium” otwórz „Stawki i wskaźniki”, wklej fikcyjny zrzut i sprawdź przypisanie kwot, dat oraz podgląd przed zapisem.
+- W zestawieniu zadań wybierz prawym przyciskiem „Układ monitorowania” → „Refundacje wynagrodzenia”. Otwórz zadanie dwuklikiem, dodaj fikcyjną umowę i rozwiń „Transze”. Sprawdź uzupełnianie sześciu pozycji i dodawanie następnych.
+- W module „Wylicz stypendium” otwórz „Stawki i wskaźniki”, wklej fikcyjny zrzut i sprawdź przypisanie kwot, dat oraz podgląd przed zapisem.
+- W układach „Stypendia szkoleniowe” i „Stypendia stażowe” rozwiń „Listy”, otwórz kalkulator dwuklikiem i użyj „Angażuj”. Sprawdź, czy kwoty trafiły na listy i do zestawienia głównego.
 - W kalkulatorze planowania wpisz fikcyjne parametry i sprawdź harmonogram miesięczny i komunikaty o brakujących stawkach.
 - W module „Planowanie stypendium” otwórz „Stypendium stażowe”. Porównaj maksymalny i skrócony wymiar, okres obejmujący część miesiąca oraz zmianę liczby osób ubezpieczonych. Zapisz kalkulację i otwórz ją ponownie.
 - Wybierz „Prawo do zasiłku…”. Dla fikcyjnej grupy podaj okres, rodzaj zasiłku oraz stawkę przed lub po pierwszych 90 dniach. Porównaj kolumnę „Podwyższenie” dla różnych wymiarów stażu, a następnie wyczyść jedną z dat i sprawdź oznaczenie kosztu niepełnego w kalkulatorze oraz raportach Excel i PDF.

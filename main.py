@@ -6,10 +6,11 @@ from PySide6.QtWidgets import QApplication, QWidget, QLabel, QPushButton, QVBoxL
 from pathlib import Path
 from pup_panel.app_profile import test_directory
 from pup_panel.funds import FundsPage
-from pup_panel.modules import MODULES
+from pup_panel.modules import MODULES, STIPEND_TITLE
 from pup_panel.stipend_calculator import StipendTrainingPlanner
 from pup_panel.stipend_internship import StipendInternshipPlanner
 from pup_panel.stipend_rates import StipendRatesPage
+from pup_panel.stipend_schedule import STIPEND_LAYOUTS, TRAINING_LAYOUT
 from pup_panel.ui_theme import stylesheet
 
 class Icon(QWidget):
@@ -103,6 +104,39 @@ class Tile(QPushButton):
         self.animate_hover(0.0)
 
 
+class EmployeeTiles(QScrollArea):
+    def __init__(self, tiles):
+        super().__init__()
+        self.tiles = tiles
+        self.columns = 0
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setStyleSheet("QScrollArea, QWidget#tileGrid {background:#10263d;}")
+        content = QWidget(objectName="tileGrid")
+        self.grid = QGridLayout(content)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.grid.setSpacing(14)
+        self.setWidget(content)
+        self.arrange_tiles()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_tiles()
+
+    def arrange_tiles(self):
+        spacing = self.grid.spacing()
+        tile_width = self.tiles[0].width()
+        capacity = (self.viewport().width() + spacing) // (tile_width + spacing)
+        columns = min(4, max(1, capacity))
+        if self.columns == columns:
+            return
+        self.columns = columns
+        for index, tile in enumerate(self.tiles):
+            self.grid.removeWidget(tile)
+            row, column = divmod(index, columns)
+            self.grid.addWidget(tile, row, column)
+
 class PageTransition(QGraphicsEffect):
     def __init__(self, scale_page, parent):
         super().__init__(parent)
@@ -159,23 +193,10 @@ class Panel(QMainWindow):
         lead.setStyleSheet("font-size:17px;color:#a9bfd3;")
         lay.addWidget(lead)
         lay.addSpacing(26)
-        scroll = QScrollArea()
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea, QWidget#tileGrid {background:#10263d;}")
-        tile_grid = QWidget(objectName="tileGrid")
-        grid = QGridLayout(tile_grid)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        grid.setSpacing(14)
-        columns = 3
-        for i, module in enumerate(MODULES):
-            tile = Tile(module)
-            row, column = divmod(i, columns)
-            grid.addWidget(tile, row, column)
-            tile.clicked.connect(lambda checked=False, index=i+1: self.navigate(index))
-        scroll.setWidget(tile_grid)
-        lay.addWidget(scroll, 1)
+        tiles = [Tile(module) for module in MODULES]
+        for index, tile in enumerate(tiles, 1):
+            tile.clicked.connect(lambda checked=False, target=index: self.navigate(target))
+        lay.addWidget(EmployeeTiles(tiles), 1)
         self.stack.addWidget(home)
         self.funds_detail = None
         module_indexes = {}
@@ -212,7 +233,7 @@ class Panel(QMainWindow):
             content.addWidget(label)
             content.addStretch()
         self.planning_index = self.stack.addWidget(self.make_tile_grid_page(
-            "Planowanie stypendium", "Sprawdź stypendium", self.stipend_index,
+            "Planowanie stypendium", STIPEND_TITLE, self.stipend_index,
             (
                 ("Stypendium za szkolenie", "Planowanie środków na szkolenie", "stipend_training"),
                 ("Stypendium stażowe", "Planowanie środków na staż", "stipend_internship"),
@@ -232,7 +253,7 @@ class Panel(QMainWindow):
         for tile, index in zip(planning_page.findChildren(Tile), self.planning_destination_indexes):
             tile.clicked.connect(lambda checked=False, target=index: self.navigate(target))
 
-        footer = QLabel("PUP Panel  •  v0.3.9     |     Prototyp lokalny — bez danych klientów")
+        footer = QLabel("PUP Panel  •  v0.3.20     |     Prototyp lokalny — bez danych klientów")
         footer.setStyleSheet("font-size:12px;color:#93acbf;")
         shell.addWidget(footer)
         self.animation = QVariantAnimation(self)
@@ -320,7 +341,24 @@ class Panel(QMainWindow):
     def open_funds_detail(self, detail):
         self.funds_detail = detail
         detail.return_requested.connect(self.close_funds_detail)
+        if detail.monitor_layout in STIPEND_LAYOUTS:
+            detail.sheet.calculator_requested.connect(self.open_stipend_engagement)
         self.navigate(self.stack.addWidget(detail))
+
+    def open_stipend_engagement(self, agreement):
+        detail = self.funds_detail
+
+        def return_to_sheet():
+            self.navigate(self.stack.indexOf(detail))
+            self.stack.removeWidget(planner)
+            planner.deleteLater()
+
+        factory = StipendTrainingPlanner if detail.monitor_layout == TRAINING_LAYOUT else StipendInternshipPlanner
+        planner = factory(
+            back=return_to_sheet, agreement=agreement,
+            engage=lambda inputs, amounts: detail.sheet.engage(agreement["id"], inputs, amounts),
+        )
+        self.navigate(self.stack.addWidget(planner))
 
     def close_funds_detail(self):
         detail = self.funds_detail
@@ -333,7 +371,10 @@ class Panel(QMainWindow):
 
     def keyPressEvent(self,event):
         if event.key() == Qt.Key.Key_Escape:
-            if self.funds_detail is not None and self.stack.currentWidget() is self.funds_detail:
+            current = self.stack.currentWidget()
+            if isinstance(current, (StipendInternshipPlanner, StipendTrainingPlanner)) and current.agreement is not None:
+                current.go_back()
+            elif self.funds_detail is not None and current is self.funds_detail:
                 self.close_funds_detail()
             else:
                 self.navigate(0)

@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
 
 
 class TermPicker(QDialog):
-    def __init__(self, parent, start=None, end=None):
+    def __init__(self, parent, start=None, end=None, *, title="Termin szkolenia"):
         super().__init__(parent)
-        self.setWindowTitle("Termin szkolenia")
+        self.setWindowTitle(title)
         self.setMinimumWidth(390)
         layout = QVBoxLayout(self)
         self.dates = []
@@ -23,7 +23,7 @@ class TermPicker(QDialog):
             self.target.addButton(radio, index)
             row.addWidget(radio)
             editor = QLineEdit()
-            editor.setAccessibleName(f"Data szkolenia – {caption.lower()}")
+            editor.setAccessibleName(f"{title} – {caption.lower()}")
             editor.setPlaceholderText("DD.MM.RRRR")
             if value:
                 editor.setText(date.fromisoformat(value).strftime("%d.%m.%Y"))
@@ -48,7 +48,7 @@ class TermPicker(QDialog):
                                    | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Zatwierdź")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Anuluj")
-        buttons.addButton("Wyczyść termin", QDialogButtonBox.ButtonRole.ResetRole).clicked.connect(self.clear)
+        buttons.addButton("Wyczyść daty", QDialogButtonBox.ButtonRole.ResetRole).clicked.connect(self.clear)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -77,6 +77,7 @@ class TermPicker(QDialog):
     def accept(self):
         if not any(editor.text().strip() for editor in self.dates):
             self.term = ""
+            self.period = None, None
         else:
             start, end = (self.read_date(editor) for editor in self.dates)
             if not start.isValid() or not end.isValid():
@@ -84,8 +85,9 @@ class TermPicker(QDialog):
                 self.error.show()
                 return
             if end < start:
-                self.error.setText("Zakończenie szkolenia nie może poprzedzać rozpoczęcia.")
+                self.error.setText("Data końcowa nie może poprzedzać daty początkowej.")
                 self.error.show()
                 return
             self.term = f"{start.toString('dd.MM.yyyy')} – {end.toString('dd.MM.yyyy')}"
+            self.period = start.toString("yyyy-MM-dd"), end.toString("yyyy-MM-dd")
         super().accept()

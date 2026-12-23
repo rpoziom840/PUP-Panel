@@ -6,9 +6,9 @@ import json
 import sqlite3
 
 from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtGui import QActionGroup, QColor, QFont, QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QHeaderView,
+    QAbstractItemView, QComboBox, QHeaderView,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QSpinBox, QStackedLayout, QStyle, QToolButton, QVBoxLayout, QWidget,
 )
@@ -17,13 +17,17 @@ from .app_profile import data_directory
 from .funds_grid import (
     COLUMNS, DIFFERENCES, LEDGER, LIMIT, NAME, POSITION, UPDATED, FundsDelegate, FundsModel, FundsSort, FundsTable,
 )
-from .funds_store import FundsStore
+from .funds_store import FundsStore, MONITOR_LAYOUTS, monitor_layout
+from .refund_sheet import RefundSheet
+from .stipend_sheet import StipendSheet
+from .stipend_schedule import INTERNSHIP_LAYOUT, TRAINING_LAYOUT
 from .report_export import ReportColumn, TableReport, export_report_file, format_amount
 from .screenshot_capture import CaptureAdapter, CaptureRecord, capture_from_clipboard
 from .training_sheet import TrainingSheet, parse_paid, parse_payment_date, parse_term, summary_cards
 from .ocr_training import training_rows
 
-TASK_SHEETS = {1: TrainingSheet}
+TASK_SHEETS = {"invoices": TrainingSheet, "refunds": RefundSheet,
+               INTERNSHIP_LAYOUT: StipendSheet, TRAINING_LAYOUT: StipendSheet}
 REPORT_COLUMNS = tuple(
     ReportColumn(title.replace("\n", " "), width, LIMIT <= index < UPDATED, index in DIFFERENCES)
     for index, (title, width) in enumerate(zip(COLUMNS, (7, 15, 35, 14, 18, 19, 19, 20, 17, 15)))
@@ -194,6 +198,7 @@ def expense_date(value):
 
 class FundsDetail(QWidget):
     return_requested = Signal()
+    data_saved = Signal()
 
     def __init__(self, task, source, store, rename):
         super().__init__()
@@ -201,6 +206,7 @@ class FundsDetail(QWidget):
         self.source = source
         self.store = store
         self.rename = rename
+        self.monitor_layout = monitor_layout(task)
         self.setStyleSheet(FUNDS_STYLE)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -234,7 +240,7 @@ class FundsDetail(QWidget):
         meta.setSpacing(18)
         for caption, value in (
             ("Kod zadania", task["code"] or "—"), ("Rok budżetowy", str(task["year"])),
-            ("Źródło finansowania", source),
+            ("Źródło finansowania", source), ("Układ monitorowania", MONITOR_LAYOUTS[self.monitor_layout]),
         ):
             label = plain_label(f"{caption}  {value}")
             label.setWordWrap(True)
@@ -246,12 +252,17 @@ class FundsDetail(QWidget):
         self.status.setWordWrap(True)
         self.status.hide()
         layout.addWidget(self.status)
-        factory = TASK_SHEETS.get(task["template_number"])
+        factory = TASK_SHEETS.get(self.monitor_layout)
         self.sheet = factory(task, store) if factory else None
-        if self.sheet is None:
+        if self.sheet is not None:
+            self.sheet.data_saved.connect(self.data_saved)
+        else:
             cards, self.figures = summary_cards(("Limit", "Kwota zapisanych pozycji"))
             layout.addLayout(cards)
             self.refresh_capture_totals()
+            if self.monitor_layout != "none":
+                waiting = plain_label(f"Układ „{MONITOR_LAYOUTS[self.monitor_layout]}” jest w przygotowaniu.")
+                layout.addWidget(waiting)
         layout.addWidget(self.sheet if self.sheet is not None else QWidget(), 1)
 
     def refresh_capture_totals(self):
@@ -262,6 +273,10 @@ class FundsDetail(QWidget):
             self.status.show()
             return
         total = sum(row["amount_grosze"] for row in rows)
+        if self.sheet is not None:
+            self.status.setText(f"Zapisane pozycje OCR poza harmonogramem: {len(rows)}.")
+            self.status.setVisible(bool(rows))
+            return
         for label, amount in zip(self.figures, (self.task["limit_grosze"], total)):
             label.setText(f"{format_amount(amount)} zł")
 
@@ -305,6 +320,7 @@ class FundsDetail(QWidget):
             ("Kod zadania", self.task["code"] or "—"),
             ("Rok budżetowy", str(self.task["year"])),
             ("Źródło finansowania", self.source),
+            ("Układ monitorowania", MONITOR_LAYOUTS[self.monitor_layout]),
         )
         if self.sheet is None:
             rows = self.store.screenshot_rows(self.task["id"])
@@ -329,7 +345,7 @@ class FundsDetail(QWidget):
 
     def capture(self, compare):
         task_id = self.task["id"]
-        if self.sheet is not None:
+        if self.monitor_layout == "invoices":
             def save(key, values):
                 updates = imported_fields(values, "contract", "title", key)
                 for (_, changes), (_, value) in zip(updates, values):
@@ -354,10 +370,35 @@ class FundsDetail(QWidget):
                                ("payment_date", "Planowana data zapłaty"), ("paid", "Zapłacono")),
                 tab_name=self.title.text(), source_name=self.source, year=str(self.task["year"]),
             )
+        elif self.monitor_layout == "refunds":
+            def save_refunds(key, values):
+                updates = imported_fields(values, "contract", "beneficiary", key)
+                for (_, changes), (record, value) in zip(updates, values):
+                    extra = dict(value.extra)
+                    if extra.get("participant"):
+                        changes["participant"] = extra["participant"]
+                    if extra.get("starts_on"):
+                        changes["starts_on"] = parse_payment_date(extra["starts_on"])
+                    if extra.get("refund_months"):
+                        changes["refund_months"] = int(extra["refund_months"])
+                    if record is not None and value.amount is None:
+                        changes.pop(key, None)
+                self.store.apply_refund_edits(task_id, updates)
+                self.sheet.reload()
+                self.sheet.data_saved.emit()
+
+            adapter = CaptureAdapter(
+                "Nr umowy", "Nazwa beneficjenta", (("Stawka refundacji", "monthly_rate_grosze"),),
+                lambda key: capture_records(self.store.refund_rows(task_id), "contract", "beneficiary", key, "participant"),
+                save_refunds, extra_columns=(("starts_on", "Początek refundacji"), ("refund_months", "Miesiące"),
+                                             ("participant", "Uczestnik")),
+                tab_name=self.title.text(), source_name=self.source, year=str(self.task["year"]),
+            )
         else:
             def save_generic(key, values):
                 self.store.apply_screenshot_edits(task_id, imported_fields(values, "reference", "label", key))
                 self.refresh_capture_totals()
+                self.data_saved.emit()
 
             adapter = CaptureAdapter(
                 "Identyfikator", "Opis", (("Kwota pozycji ze zrzutu", "amount_grosze"),),
@@ -399,9 +440,11 @@ class FundsPage(QWidget):
         self.sources.setMinimumContentsLength(12)
         self.sources.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.add_source_button = QPushButton("Dodaj źródło")
+        self.add_task_button = QPushButton("Dodaj zadanie")
         self.reset_widths_button = QPushButton("Domyślne szerokości")
         for widget in (year_label, self.year, source_label, self.sources, self.add_source_button):
             filters.addWidget(widget)
+        filters.addWidget(self.add_task_button)
         filters.addWidget(self.reset_widths_button)
         filters.addStretch()
         self.excel_button = export_button(self, "Raport Excel", "xlsx", self.export)
@@ -422,8 +465,7 @@ class FundsPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
-                                   | QAbstractItemView.EditTrigger.EditKeyPressed
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed
                                    | QAbstractItemView.EditTrigger.AnyKeyPressed)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -451,7 +493,8 @@ class FundsPage(QWidget):
         self.status.setWordWrap(True)
         self.status.hide()
         layout.addWidget(self.status)
-        hint = plain_label("Aby dodać zadanie, wpisz nazwę w pustym wierszu pod RAZEM.")
+        hint = plain_label("Dwuklik otwiera szczegóły. Prawy przycisk umożliwia wybór układu monitorowania. "
+                           "Nowe zadanie dodasz w pustym wierszu.")
         hint.setStyleSheet("color:#9BAEC3;")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -459,7 +502,8 @@ class FundsPage(QWidget):
         self.sources.currentIndexChanged.connect(self.refresh)
         self.sources.currentTextChanged.connect(self.sources.setToolTip)
         self.add_source_button.clicked.connect(self.add_source)
-        self.table.clicked.connect(self.open_from_name)
+        self.add_task_button.clicked.connect(self.start_new_task)
+        self.table.doubleClicked.connect(self.open_task)
         self.table.customContextMenuRequested.connect(self.context_menu)
         self.model.message.connect(self.show_message)
         self.model.position_changed.connect(
@@ -472,7 +516,8 @@ class FundsPage(QWidget):
         self.status.setVisible(bool(message))
 
     def enable_actions(self, enabled):
-        for button in (self.add_source_button, self.reset_widths_button, self.excel_button, self.pdf_button):
+        for button in (self.add_source_button, self.add_task_button, self.reset_widths_button, self.excel_button,
+                       self.pdf_button):
             button.setEnabled(enabled)
 
     def activate(self):
@@ -565,18 +610,19 @@ class FundsPage(QWidget):
     def task_at(self, index):
         return self.model.task(self.proxy.mapToSource(index).row())
 
-    def open_from_name(self, index):
-        if index.column() == NAME and not QApplication.keyboardModifiers() & (
-                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
-            self.open_task(index)
-
     def open_task(self, index):
+        if self.table.is_draft(index):
+            self.start_new_task()
+            return
         task = self.task_at(index)
         if task is None:
             return
-        detail = FundsDetail(task, self.sources.currentText(), self.store, self.rename_task)
-        if detail.sheet is not None:
-            detail.sheet.data_saved.connect(self.sync_summary)
+        try:
+            detail = FundsDetail(task, self.sources.currentText(), self.store, self.rename_task)
+        except (OSError, sqlite3.Error) as error:
+            self.show_message(str(error))
+            return
+        detail.data_saved.connect(self.sync_summary)
         self.sheet_position = (
             self.table.currentIndex(), self.table.horizontalScrollBar().value(),
             self.table.verticalScrollBar().value(),
@@ -597,15 +643,71 @@ class FundsPage(QWidget):
         if not index.isValid() or self.proxy.mapToSource(index).row() == len(self.model.rows):
             return
         menu = QMenu(self.table)
+        if self.table.is_draft(index):
+            menu.addAction("Dodaj zadanie", self.start_new_task)
+            menu.exec(self.table.viewport().mapToGlobal(position))
+            return
         for column, label in ((POSITION, "Edytuj liczbę porządkową"),
                               (NAME, "Edytuj nazwę zadania"), (LIMIT, "Edytuj limit")):
             target = self.proxy.index(index.row(), column)
             menu.addAction(label, lambda checked=False, cell=target: self.edit_cell(cell))
+        task = self.task_at(index)
+        if task is not None:
+            layouts = menu.addMenu("Układ monitorowania")
+            group = QActionGroup(layouts)
+            current = monitor_layout(task)
+            for key, title in MONITOR_LAYOUTS.items():
+                action = layouts.addAction(title)
+                group.addAction(action)
+                action.setCheckable(True)
+                action.setChecked(key == current)
+                action.triggered.connect(lambda checked, layout=key: self.set_monitor_layout(task["id"], layout))
+            menu.addSeparator()
+            menu.addAction("Usuń zadanie…", lambda: self.delete_task(task))
         menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def delete_task(self, task):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Usuń zadanie")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"Usunąć zadanie „{task['name']}” z roku {task['year']}?")
+        dialog.setInformativeText("Usunięte zostaną też umowy, faktury, transze i zapisana historia tego zadania. "
+                                  "Tej operacji nie można cofnąć.")
+        remove = dialog.addButton("Usuń zadanie", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = dialog.addButton("Anuluj", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is not remove:
+            return
+        try:
+            rows = self.store.delete_task(task["year"], task["source_id"], task["id"])
+            if self.scope() == (task["year"], task["source_id"]):
+                self.model.load(rows)
+            self.show_message(f"Usunięto zadanie „{task['name']}”.")
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.show_message(str(error))
+
+    def set_monitor_layout(self, task_id, layout):
+        try:
+            rows = self.save([(task_id, {"monitor_layout": layout})])
+            self.model.update_rows(rows)
+            self.show_message("")
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.show_message(str(error))
 
     def edit_cell(self, index):
         self.table.setCurrentIndex(index)
         self.table.edit(index)
+
+    def start_new_task(self):
+        draft = self.model.index(self.model.rowCount() - 1, NAME)
+        if draft.isValid():
+            index = self.proxy.mapFromSource(draft)
+            self.table.scrollTo(index)
+            self.table.setFocus()
+            self.edit_cell(index)
 
     def rename_task(self, task_id, value):
         rows = self.save([(task_id, {"name": value})])

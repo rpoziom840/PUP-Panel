@@ -4,11 +4,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 import json
 import sqlite3
+from textwrap import fill
 
 from PySide6.QtCore import QDate, QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
+    QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -17,11 +18,15 @@ from .report_export import ReportColumn, TableReport, export_report_file, format
 from .stipend_calculator import (
     ACCENT, RAIL, RATE_LABELS, StipendPlannerPage, StipendStore, display_date, months_between, qdate_to_date,
 )
-from .stipend_engine import contribution_for_person, internship_monthly_stipend, internship_period_stipend
+from .stipend_engine import (
+    INTERNSHIP_MIN_HOURS, INTERNSHIP_REDUCED_HOURS, INTERNSHIP_STANDARD_HOURS,
+    contribution_for_person, internship_monthly_stipend, internship_period_stipend,
+)
 from .stipend_internship_benefits import (
     BENEFIT_PHASES, BENEFIT_RATE_KEYS, BENEFIT_VARIANTS, COUNT_FIELDS, InternshipBenefitsDialog,
     benefit_count_problem, benefit_overlap,
 )
+from .stipend_schedule import EARLIEST_STIPEND_DATE, LATEST_STIPEND_DATE
 
 
 TITLE = "Planowanie stypendium stażowego"
@@ -70,6 +75,7 @@ def plan_month(store, month, inputs, changes):
     daily_rates = {day: store.rates_for(day, planning_fallback=True) for day in days}
     used = {}
     issues = []
+    missing_rates = set()
 
     def rate_for(key, *, period=None):
         if period:
@@ -80,6 +86,7 @@ def plan_month(store, month, inputs, changes):
             rates = [values.get(key) for values in daily_rates.values()]
         strict = period or key == "accident_percent"
         if any(rate is None or (strict and rate.get("estimated")) for rate in rates):
+            missing_rates.add(key)
             message = f"Brak zatwierdzonej stawki „{RATE_LABELS[key]}” na cały okres w miesiącu."
             if message not in issues:
                 issues.append(message)
@@ -151,7 +158,8 @@ def plan_month(store, month, inputs, changes):
     if amounts["stipends"] is not None and amounts["zus"] is not None:
         amounts["cost"] = amounts["stipends"] + amounts["zus"]
     return month | amounts | {"dimension": f"{100 * hours / limit:.2f}".replace(".", ",") + " %",
-                              "issues": issues, "rates": used, "benefit_incomplete": benefit_incomplete}
+                              "issues": issues, "rates": used, "missing_rates": sorted(missing_rates),
+                              "benefit_incomplete": benefit_incomplete}
 
 
 def period_text(row):
@@ -171,10 +179,12 @@ def money_text(amount):
 
 
 class StipendInternshipPlanner(StipendPlannerPage):
-    def __init__(self, parent=None, *, back=None, store_path=None):
+    def __init__(self, parent=None, *, back=None, store_path=None, agreement=None, engage=None):
         super().__init__(parent)
         self.store = StipendStore(store_path)
         self.back = back
+        self.agreement = agreement
+        self.engage = engage
         self.calculation_id = None
         self.benefit_groups = None
         self.rows = []
@@ -226,21 +236,26 @@ class StipendInternshipPlanner(StipendPlannerPage):
         calculate = QPushButton("Oblicz")
         calculate.setObjectName("secondaryAction")
         calculate.clicked.connect(self.calculate)
-        save = QPushButton("Zapisz kalkulację")
+        save = QPushButton("Angażuj" if self.engage else "Zapisz kalkulację")
         save.setObjectName("primaryAction")
-        save.clicked.connect(self.save_calculation)
+        save.clicked.connect(self.engage_calculation if self.engage else self.save_calculation)
         actions.addWidget(calculate)
         actions.addWidget(save)
         outer.addLayout(actions)
         self.start.dateChanged.connect(self.dates_changed)
         self.end.dateChanged.connect(self.calculate)
-        self.limit.currentIndexChanged.connect(self.limit_changed)
+        self.reduced_norm.toggled.connect(self.update_weekly_hours)
         self.hours.valueChanged.connect(self.calculate)
         self.participants.valueChanged.connect(self.participants_changed)
         self.insured.valueChanged.connect(self.insured_changed)
         self.accident_insured.valueChanged.connect(self.calculate)
         self.saved_combo.activated.connect(self.open_saved)
-        self.clear_form()
+        self.reset_inputs()
+        if self.agreement and self.agreement.get("planner_inputs"):
+            self.set_inputs(self.inputs() | json.loads(self.agreement["planner_inputs"]) | {
+                "start": self.agreement["starts_on"], "end": self.agreement["ends_on"],
+            })
+        self.calculate()
 
     def _toolbar(self):
         toolbar = QWidget()
@@ -261,7 +276,14 @@ class StipendInternshipPlanner(StipendPlannerPage):
         heading.addWidget(subtitle)
         self.saved_combo = QComboBox()
         self.saved_combo.setMaximumWidth(260)
-        heading.addWidget(self.saved_combo)
+        if self.agreement:
+            scope = QLabel(f"Nr umowy  {self.agreement['contract'] or '—'}")
+            scope.setTextFormat(Qt.TextFormat.PlainText)
+            scope.setObjectName("pageSubtitle")
+            heading.addWidget(scope)
+            self.saved_combo.hide()
+        else:
+            heading.addWidget(self.saved_combo)
         bar.addWidget(description, 1)
         for text, icon, callback in (
                 ("Stawki\ni wskaźniki", "rates.svg", self.open_rates),
@@ -275,24 +297,30 @@ class StipendInternshipPlanner(StipendPlannerPage):
 
     def _parameters(self):
         panel = self._panel("Parametry stażu", "internshipParameters")
-        content = QWidget()
+        content = QWidget(panel.layout_widget)
         grid = QGridLayout(content)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setVerticalSpacing(4)
-        self.title = QLineEdit()
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        self.title = QLineEdit(content)
         self.title.setPlaceholderText("Nazwa stażu")
-        self.start, self.end = QDateEdit(), QDateEdit()
+        self.start, self.end = QDateEdit(content), QDateEdit(content)
         for field in (self.start, self.end):
-            field.setDateRange(QDate(2025, 6, 1), QDate(2099, 12, 31))
+            field.setDateRange(QDate.fromString(EARLIEST_STIPEND_DATE, "yyyy-MM-dd"),
+                               QDate.fromString(LATEST_STIPEND_DATE, "yyyy-MM-dd"))
             field.setDisplayFormat("dd.MM.yyyy")
             field.setCalendarPopup(True)
-        self.participants, self.insured, self.accident_insured = QSpinBox(), QSpinBox(), QSpinBox()
+            if self.agreement:
+                field.setEnabled(False)
+                field.setToolTip("Zmień okres stażu w arkuszu umowy.")
+        self.participants, self.insured, self.accident_insured = QSpinBox(content), QSpinBox(content), QSpinBox(content)
         self.participants.setRange(1, 10000)
-        self.limit = QComboBox()
-        self.limit.addItem("Standardowe 40 godz.", 40)
-        self.limit.addItem("Skrócona norma 35 godz.", 35)
-        self.limit.setToolTip("35 godz. przy umiarkowanym lub znacznym stopniu niepełnosprawności (art. 118 ust. 1).")
-        self.hours = QDoubleSpinBox()
+        self.reduced_norm = QCheckBox("Umiarkowany lub znaczny stopień niepełnosprawności", content)
+        self.reduced_norm.setToolTip("Zaznacz, jeśli ta norma dotyczy całej grupy. Dla grup o różnych normach użyj osobnych kalkulacji.")
+        self.hours_range = QLabel(content)
+        self.hours_range.setObjectName("mutedText")
+        self.hours = QDoubleSpinBox(content)
         self.hours.setKeyboardTracking(False)
         self.hours.setDecimals(2)
         self.hours.setSuffix(" godz.")
@@ -301,16 +329,18 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.accident_insured.setToolTip("Spośród osób z ubezpieczeniem emerytalnym i rentowym wskaż te objęte składką wypadkową.")
         form_fields = (("Nazwa stażu", self.title, 0, 0), ("Rozpoczęcie", self.start, 1, 0),
                        ("Zakończenie", self.end, 1, 2), ("Uczestnicy", self.participants, 2, 0),
-                       ("Maksimum tygodniowe", self.limit, 2, 2), ("Godziny w tygodniu", self.hours, 3, 0),
-                       ("Osoby ze składkami E/R", self.insured, 3, 2),
-                       ("W tym ze składką wypadkową", self.accident_insured, 4, 0))
+                       ("Godziny w tygodniu", self.hours, 2, 2), ("Osoby ze składkami E/R", self.insured, 4, 0),
+                       ("W tym ze składką wypadkową", self.accident_insured, 4, 2))
         for text, field, row, column in form_fields:
             label = QLabel(text)
             label.setObjectName("mutedText")
             label.setBuddy(field)
-            grid.setRowMinimumHeight(row, max(grid.rowMinimumHeight(row), field.sizeHint().height()))
+            # Wysokość edytora wynika z czcionki, także przed pierwszym przeliczeniem stylu Qt.
+            field.setMaximumHeight(field.fontMetrics().height() + 24)
             grid.addWidget(label, row, column)
             grid.addWidget(field, row, column + 1, 1, 3 if field is self.title else 1)
+        grid.addWidget(self.reduced_norm, 3, 0, 1, 3)
+        grid.addWidget(self.hours_range, 3, 3)
         self.benefit_button = QPushButton("Prawo do zasiłku…")
         self.benefit_button.setObjectName("secondaryAction")
         self.benefit_button.clicked.connect(self.edit_benefits)
@@ -318,6 +348,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         self.benefit_status.setObjectName("mutedText")
         grid.addWidget(self.benefit_button, 5, 0)
         grid.addWidget(self.benefit_status, 5, 1, 1, 3)
+        grid.setRowStretch(6, 1)
         panel.layout_widget.layout().addWidget(content, 0, Qt.AlignmentFlag.AlignTop)
         return panel
 
@@ -340,12 +371,19 @@ class StipendInternshipPlanner(StipendPlannerPage):
             self.end.setMinimumDate(self.start.date())
         self.calculate()
 
-    def limit_changed(self, *_):
+    def weekly_limit(self):
+        return INTERNSHIP_REDUCED_HOURS if self.reduced_norm.isChecked() else INTERNSHIP_STANDARD_HOURS
+
+    def show_hours_range(self):
+        self.hours_range.setText(f"Zakres: {INTERNSHIP_MIN_HOURS}–{self.weekly_limit()} godz.")
+
+    def update_weekly_hours(self, *_):
         with QSignalBlocker(self.hours):
             was_full = self.hours.value() == self.hours.maximum()
-            self.hours.setRange(20, self.limit.currentData())
+            self.hours.setRange(INTERNSHIP_MIN_HOURS, self.weekly_limit())
             if was_full:
                 self.hours.setValue(self.hours.maximum())
+        self.show_hours_range()
         self.calculate()
 
     def participants_changed(self, *_):
@@ -368,20 +406,21 @@ class StipendInternshipPlanner(StipendPlannerPage):
     def inputs(self):
         return {"start": self.start.date().toString("yyyy-MM-dd"), "end": self.end.date().toString("yyyy-MM-dd"),
                 "title": self.title.text().strip(), "participants": self.participants.value(),
-                "hours": f"{self.hours.value():.2f}", "limit": self.limit.currentData(),
+                "hours": f"{self.hours.value():.2f}", "limit": self.weekly_limit(),
                 "insured": self.insured.value(), "accident_insured": self.accident_insured.value(),
                 "benefit_groups": self.benefit_groups}
 
     def set_inputs(self, values):
-        widgets = (self.start, self.end, self.limit, self.hours, self.participants, self.insured, self.accident_insured)
+        widgets = (self.start, self.end, self.reduced_norm, self.hours, self.participants, self.insured, self.accident_insured)
         blockers = [QSignalBlocker(widget) for widget in widgets]
         self.title.setText(values.get("title", ""))
         self.start.setDate(QDate.fromString(values["start"], "yyyy-MM-dd"))
         self.end.setMinimumDate(self.start.date())
         self.end.setDate(QDate.fromString(values["end"], "yyyy-MM-dd"))
-        self.limit.setCurrentIndex(self.limit.findData(values["limit"]))
-        self.hours.setRange(20, values["limit"])
+        self.reduced_norm.setChecked(values.get("limit") == INTERNSHIP_REDUCED_HOURS)
+        self.hours.setRange(INTERNSHIP_MIN_HOURS, self.weekly_limit())
         self.hours.setValue(float(values["hours"]))
+        self.show_hours_range()
         self.participants.setValue(values["participants"])
         self.insured.setMaximum(self.participants.value())
         self.insured.setValue(values["insured"])
@@ -448,6 +487,16 @@ class StipendInternshipPlanner(StipendPlannerPage):
         for column, value in enumerate(totals):
             self._put(len(self.rows), column, value, note=notes_by_column.get(column, ""), total=True)
         status = []
+        missing_rates = {key for row in self.rows for key in row.get("missing_rates", ())}
+        for row in self.rows:
+            if "missing_rates" not in row:
+                missing_rates.update(key for key, label in RATE_LABELS.items() if any(
+                    issue.startswith(f"Brak zatwierdzonej stawki „{label}”") for issue in row["issues"]))
+        missing_rates = sorted(missing_rates,
+                               key=lambda key: (key != "accident_percent", RATE_LABELS[key]))
+        if missing_rates:
+            labels = ", ".join(RATE_LABELS[key].rsplit(" (", 1)[0].lower() for key in missing_rates)
+            status.append(fill(f"Brak zatwierdzonych stawek: {labels}.", width=56))
         if incomplete:
             status.append(f"Braki w kosztach: {len(incomplete)} mies.")
         if incomplete_benefit:
@@ -470,12 +519,20 @@ class StipendInternshipPlanner(StipendPlannerPage):
             item.setFont(font)
         self.schedule.setItem(row, column, item)
 
-    def clear_form(self):
+    def reset_inputs(self):
         current = QDate.currentDate()
         self.calculation_id = None
-        self.set_inputs({"start": current.toString("yyyy-MM-dd"), "end": current.addMonths(3).addDays(-1).toString("yyyy-MM-dd"),
-                         "participants": 1, "hours": "40.00", "limit": 40, "insured": 1, "accident_insured": 1})
-        self.reload_saved()
+        values = {"start": current.toString("yyyy-MM-dd"), "end": current.addMonths(3).addDays(-1).toString("yyyy-MM-dd"),
+                  "participants": 1, "hours": str(INTERNSHIP_STANDARD_HOURS), "insured": 1, "accident_insured": 1}
+        if self.agreement:
+            values.update(start=self.agreement["starts_on"], end=self.agreement["ends_on"],
+                          title=self.agreement["beneficiary"])
+        self.set_inputs(values)
+        if not self.agreement:
+            self.reload_saved()
+
+    def clear_form(self):
+        self.reset_inputs()
         self.calculate()
 
     def reload_saved(self):
@@ -505,7 +562,7 @@ class StipendInternshipPlanner(StipendPlannerPage):
         if not inputs["title"]:
             QMessageBox.warning(self, "Brak nazwy", "Podaj nazwę stażu.")
             return
-        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.9"}
+        payload = {"inputs": inputs, "rows": self.rows, "engine_version": "0.3.10"}
         try:
             self.calculation_id = self.store.save_calculation(self.calculation_id, inputs["title"], inputs["start"],
                                                               inputs["end"], payload, kind=CALCULATION_KIND)
@@ -513,6 +570,24 @@ class StipendInternshipPlanner(StipendPlannerPage):
             self.notes.setText(self.notes.text() + "\nZapisano lokalnie.")
         except (OSError, sqlite3.Error) as error:
             QMessageBox.warning(self, "Nie zapisano kalkulacji", str(error))
+
+    def engage_calculation(self):
+        self.calculate()
+        if not planned_total(self.rows, "stipends")[1]:
+            QMessageBox.warning(self, "Niepełna kalkulacja",
+                                "Uzupełnij dane niezbędne do wyliczenia stypendiów we wszystkich miesiącach. "
+                                "Szczegóły braków są w harmonogramie.")
+            return
+        month_rates = ((row["label"], row["rates"]) for row in self.rows)
+        if not self.confirm_estimated_stipends(self.estimated_stipend_details(month_rates, BENEFIT_KEYS)):
+            return
+        try:
+            saved = self.engage(self.inputs(), {row["key"]: row["stipends"] for row in self.rows})
+        except (ValueError, OSError, sqlite3.Error, OverflowError) as error:
+            QMessageBox.warning(self, "Nie zapisano list", str(error))
+            return
+        if saved is not False:
+            self.go_back()
 
     def open_rates(self):
         self.show_rate_register()
@@ -534,6 +609,9 @@ class StipendInternshipPlanner(StipendPlannerPage):
                     ("Podstawa prawna stypendium", LEGAL_BASIS),
                     ("Braki i szacunki", "\n".join(f"{row['label']}: {' '.join(row['issues'])}"
                                                   for row in self.rows if row["issues"]) or "—"))
+        if self.agreement:
+            metadata = (("Nr umowy", self.agreement["contract"]), ("Beneficjent", self.agreement["beneficiary"]),
+                        ("Uczestnik", self.agreement["participant"])) + metadata
         return TableReport(TITLE, metadata, COLUMNS, rows, totals)
 
     def benefit_report_details(self):

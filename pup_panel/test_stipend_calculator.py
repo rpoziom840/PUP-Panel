@@ -5,14 +5,15 @@ import tempfile
 from threading import get_ident
 import unittest
 from datetime import date
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QDate, QEventLoop, QMimeData, QPoint, QTimer, Qt
+from PySide6.QtCore import QDate, QEventLoop, QMimeData, QPoint, QSize, QTimer, Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QScrollArea, QWidget
+from PySide6.QtWidgets import QApplication, QDateEdit, QDialog, QLineEdit, QMessageBox, QPushButton, QScrollArea, QWidget
 
 from pup_panel.report_export import TableReport, ReportColumn, verify_report, write_report
 from pup_panel.stipend_calculator import (
@@ -20,7 +21,7 @@ from pup_panel.stipend_calculator import (
     training_month_stipend,
 )
 from pup_panel.local_ocr import RecognizedRow, Word
-from pup_panel.official_stipend_rates import OfficialStipendRate
+from pup_panel.official_stipend_rates import OfficialStipendRate, OFFICE_ACCIDENT_RATE, PREVIOUS_ACCIDENT_NOTE
 from pup_panel.stipend_engine import internship_stipend
 from pup_panel.stipend_internship import StipendInternshipPlanner
 from pup_panel.stipend_internship_benefits import InternshipBenefitsDialog
@@ -89,6 +90,35 @@ class StipendCalculatorTests(unittest.TestCase):
         current = reopened.rates_for("2041-07-01")
         self.assertEqual(current["benefit_grosze"]["value"], "122222")
         self.assertEqual(current["pension_percent"]["value"], "15.55")
+
+    def test_existing_office_accident_draft_is_approved_for_its_year(self):
+        previous = replace(OFFICE_ACCIDENT_RATE, requires_review=True, legal_basis=PREVIOUS_ACCIDENT_NOTE)
+        with patch("pup_panel.stipend_calculator.OFFICIAL_STIPEND_RATES", (previous,)):
+            old = StipendStore()
+        previous_row, = old.rates()
+        self.assertEqual(previous_row["status"], "W edycji")
+        updated = StipendStore()
+        accident = updated.rates_for("2027-03-31")["accident_percent"]
+        self.assertEqual((accident["id"], accident["value"], accident["requires_review"]),
+                         (previous_row["id"], "0.67", 0))
+        self.assertNotIn("accident_percent", updated.rates_for("2027-04-01"))
+
+    def test_both_calculators_name_expired_accident_rate(self):
+        self.seed_rates()
+        self.store.add_rate("accident_percent", "0.67", "2027-01-01", "2027-03-31", status="Zatwierdzona")
+        self.store.add_rate("internship_percent", "160", "2027-01-01", None, status="Zatwierdzona")
+        training = self.make_planner(date(2027, 4, 1), date(2027, 4, 30), [150])
+        self.addCleanup(training.close)
+        self.assertIn("Brak zatwierdzonej stawki składki wypadkowej", training.calculation_status.text())
+        self.assertEqual(training.schedule.item(0, 9).text(), "brak stawki")
+        internship = StipendInternshipPlanner(store_path=self.db_path)
+        self.addCleanup(internship.close)
+        internship.set_inputs({"start": "2027-04-01", "end": "2027-04-30", "participants": 1,
+                               "insured": 1, "accident_insured": 1, "hours": "40.00", "benefit_groups": []})
+        internship.calculate()
+        self.assertIn("składka wypadkowa", internship.notes.text())
+        self.assertIsNone(internship.rows[0]["accident"])
+        self.assertIsNotNone(internship.rows[0]["stipends"])
 
     def test_internship_stipend_full_shortened_norm_and_partial_month(self):
         self.assertEqual(internship_stipend(111111, 40, 40, percent=160), 177780)
@@ -222,7 +252,10 @@ class StipendCalculatorTests(unittest.TestCase):
     def test_internship_form_and_schedule_fit_after_resizing_and_editing(self):
         from pup_panel.ui_theme import stylesheet
 
-        planner = StipendInternshipPlanner(store_path=self.db_path)
+        # Nie utrwalaj chwilowych wskazówek rozmiaru sprzed pełnego ułożenia widoku.
+        with patch.object(QLineEdit, "sizeHint", return_value=QSize(150, 450)), \
+             patch.object(QDateEdit, "sizeHint", return_value=QSize(128, 450)):
+            planner = StipendInternshipPlanner(store_path=self.db_path)
         planner.setStyleSheet(stylesheet())
         self.addCleanup(planner.close)
         scroll = planner.findChild(QScrollArea, "internshipScroll")
@@ -244,6 +277,28 @@ class StipendCalculatorTests(unittest.TestCase):
         self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
         self.assertLess(upper.height(), 400)
         self.assertTrue(viewport.rect().contains(planner.schedule.mapTo(viewport, QPoint(0, 0))))
+
+    def test_internship_assigns_statutory_weekly_limit_from_reduced_norm(self):
+        planner = self.internship_with_benefit_fixtures(benefit_groups=[])
+        self.assertEqual((planner.hours.minimum(), planner.hours.maximum()), (20, 40))
+        planner.hours.setValue(30)
+        self.assertEqual(planner.rows[0]["person"], 120000)
+        planner.reduced_norm.setChecked(True)
+        self.assertEqual((planner.hours.minimum(), planner.hours.maximum()), (20, 35))
+        self.assertEqual(planner.hours.value(), 30)
+        self.assertEqual(planner.rows[0]["person"], 137150)
+        planner.hours.setValue(19)
+        self.assertEqual(planner.hours.value(), 20)
+        planner.hours.setValue(36)
+        self.assertEqual(planner.hours.value(), 35)
+        self.assertEqual(planner.rows[0]["person"], 160000)
+        self.assertEqual(planner.inputs()["limit"], 35)
+        planner.save_calculation()
+        planner.clear_form()
+        self.assertEqual(planner.inputs()["limit"], 40)
+        planner.open_saved(1)
+        self.assertTrue(planner.reduced_norm.isChecked())
+        self.assertEqual(planner.hours.value(), 35)
 
     def seed_rates(self):
         for key, value in (("benefit_grosze", "1662,00"), ("training_percent", "120"),
@@ -768,8 +823,41 @@ class StipendCalculatorTests(unittest.TestCase):
         rows = planner.last_calculation["month_rows"]
         self.assertIsNotNone(rows[0]["total_grosze"])
         self.assertIsNotNone(rows[1]["total_grosze"])
-        self.assertIn("szacunkowy", planner.calculation_status.text())
+        self.assertIn("17 dni okresu", planner.calculation_status.text())
+        self.assertIn("art. 237", planner.calculation_status.text())
+        self.assertEqual(planner.last_calculation["stipend_estimate_details"], [])
+        plan = []
+        planner.engage = lambda _, amounts: plan.append(amounts)
+        planner.engage_calculation()
+        self.assertEqual(plan, [{row["key"]: row["total_grosze"] for row in rows}])
         planner.close()
+
+    def test_engagement_warning_identifies_month_rate_and_expiry_and_can_be_cancelled(self):
+        self.seed_complete_rates()
+        planner = self.make_planner(date(2027, 4, 1), date(2027, 4, 30), [150])
+        self.addCleanup(planner.close)
+        rates = planner._month_rates(planner.month_data[0])
+        rates["benefit_grosze"] = rates["benefit_grosze"] | {"estimated": True, "valid_to": "2027-03-31"}
+        saved = []
+        seen = []
+        planner.engage = lambda _, amounts: saved.append(amounts)
+
+        def answer(caption):
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QMessageBox):
+                seen.append(dialog.informativeText())
+                next(button for button in dialog.buttons() if button.text() == caption).click()
+
+        with patch.object(planner, "_month_rates", return_value=rates):
+            QTimer.singleShot(0, lambda: answer("Wróć do kalkulatora"))
+            planner.engage_calculation()
+            self.assertEqual(saved, [])
+            self.assertIn("Kwiecień 2027", seen[0])
+            self.assertIn("podstawowa kwota zasiłku", seen[0])
+            self.assertIn("31.03.2027", seen[0])
+            QTimer.singleShot(0, lambda: answer("Zapisz plan"))
+            planner.engage_calculation()
+            self.assertEqual(saved, [{"2027-04": planner.last_calculation["stipends_grosze"]}])
 
     def test_rate_change_by_month_and_recalculation_refresh(self):
         self.seed_rates()

@@ -8,8 +8,12 @@ class Module:
     color: str
     icon: str
 
+STIPEND_TITLE = "Wylicz stypendium"
+
+
 MODULES = (
     Module("funds", "Angażowanie środków", "Planowanie i ewidencja", "#192537", "wallet"),
-    Module("application", "Sprawdź wniosek", "Weryfikacja dokumentacji", "#192537", "file"),
-    Module("stipend", "Sprawdź stypendium", "Weryfikacja naliczeń", "#192537", "calculator"),
+    Module("stipend", STIPEND_TITLE, "Planowanie kosztów", "#192537", "calculator"),
+    Module("participants", "Monitoring uczestników", "W przygotowaniu", "#192537", "participants"),
+    Module("job_offers", "Monitoring ofert pracy", "W przygotowaniu", "#192537", "job_offers"),
 )

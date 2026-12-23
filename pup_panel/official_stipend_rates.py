@@ -7,7 +7,7 @@ MINISTRY_RATES_URL = "https://psz.praca.gov.pl/rynek-pracy/stawki-kwoty-wskaznik
 BENEFIT_NOTICE_URL = "https://eli.gov.pl/eli/MP/2026/268/ogl"
 LABOUR_MARKET_ACT_URL = "https://eli.gov.pl/eli/DU/2025/620/ogl"
 ZUS_RATES_URL = "https://www.zus.pl/baza-wiedzy/skladki-wskazniki-odsetki/skladki/stopy-procentowe-skladek-na-ubezpieczenia-spoleczne"
-VERIFIED_ON = "2026-12-22"
+VERIFIED_ON = "2026-12-23"
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,11 @@ BENEFIT_NOTICE = "M.P. z 2026 r. poz. 268"
 TRAINING_ARTICLE = "Art. 234 ust. 2 ustawy o rynku pracy i służbach zatrudnienia (Dz.U. z 2025 r. poz. 620)"
 INTERNSHIP_ARTICLE = "Art. 235 ust. 2 ustawy o rynku pracy i służbach zatrudnienia (Dz.U. z 2025 r. poz. 620)"
 INSURANCE_ARTICLE = "Art. 22 ust. 1 pkt 1 i 2 ustawy o systemie ubezpieczeń społecznych"
+PREVIOUS_ACCIDENT_NOTE = "Wartość z zestawienia ministerialnego. Potwierdź stopę właściwą dla urzędu na dany rok składkowy."
+OFFICE_ACCIDENT_RATE = OfficialStipendRate(
+    "accident_percent", "0.67", "2026-04-01", "2027-03-31", MINISTRY_RATES_URL,
+    "Stopa składki wypadkowej potwierdzona dla Powiatowego Urzędu Pracy w Policach.",
+)
 
 
 # Kwoty z waloryzacji mają w paczce zakres do następnego terminu waloryzacji
@@ -52,7 +57,5 @@ OFFICIAL_STIPEND_RATES = (
     OfficialStipendRate("internship_percent", "160", ACT_FROM, None, MINISTRY_RATES_URL, INTERNSHIP_ARTICLE),
     OfficialStipendRate("pension_percent", "19.52", ACT_FROM, None, ZUS_RATES_URL, INSURANCE_ARTICLE),
     OfficialStipendRate("disability_percent", "8.00", ACT_FROM, None, ZUS_RATES_URL, INSURANCE_ARTICLE),
-    OfficialStipendRate("accident_percent", "0.67", "2026-04-01", "2027-03-31", MINISTRY_RATES_URL,
-                        "Wartość z zestawienia ministerialnego. Potwierdź stopę właściwą dla urzędu na dany rok składkowy.",
-                        requires_review=True),
+    OFFICE_ACCIDENT_RATE,
 )

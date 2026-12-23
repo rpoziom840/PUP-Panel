@@ -1,6 +1,6 @@
-# PUP Panel 0.3.9
+# PUP Panel 0.3.20
 Prototyp aplikacji okienkowej dla Powiatowego Urzędu Pracy w Policach.
-Trzy aktywne kafelki prowadzą do osobnych ekranów z krótką animacją skalowania i przenikania przy otwieraniu oraz możliwością powrotu do panelu. W module „Angażowanie środków” można prowadzić lokalną ewidencję zadań, limitów i wydatków według roku i źródła finansowania. Każda para rok–źródło zaczyna od sześciu domyślnych zadań. Zadania są uporządkowane według zapisanej liczby porządkowej. Kliknięcie nazwy otwiera niezależny arkusz zadania, a dwuklik nazwy w nagłówku umożliwia jej zmianę. W arkuszu „Szkolenia – faktury” można edytować pozycje i okresy szkoleń oraz zaznaczać płatności. Zaangażowanie i wydatki z ewidencji aktualizują się na podstawie arkusza „Szkolenia – faktury”. Zestawienie pokazuje wydatki z ewidencji, datę ich aktualizacji oraz różnice względem limitu. Termin szkolenia można edytować za pomocą kalendarza. Excel i PDF są dostępne w zestawieniu i w arkuszach szczegółowych. Baza SQLite znajduje się w katalogu danych lokalnych użytkownika, w pliku `PUP Panel/funds.sqlite3`. Pozostałe moduły są ekranami prototypowymi.
+Panel zawiera kafelki „Angażowanie środków”, „Wylicz stypendium”, „Monitoring uczestników” i „Monitoring ofert pracy”. Dwa moduły monitoringu są w przygotowaniu. W module „Angażowanie środków” można prowadzić lokalną ewidencję zadań, limitów i wydatków według roku i źródła finansowania. Każda para rok–źródło zaczyna od sześciu domyślnych zadań. Zadania są uporządkowane według zapisanej liczby porządkowej. Dwukrotne kliknięcie wiersza otwiera niezależny arkusz zadania, a dwuklik nazwy w nagłówku umożliwia jej zmianę. W arkuszu „Szkolenia – faktury” można edytować pozycje i okresy szkoleń oraz zaznaczać płatności. Zaangażowanie i wydatki z ewidencji aktualizują się na podstawie arkusza „Szkolenia – faktury”. Zestawienie pokazuje wydatki z ewidencji, datę ich aktualizacji oraz różnice względem limitu. Termin szkolenia można edytować za pomocą kalendarza. Excel i PDF są dostępne w zestawieniu i w arkuszach szczegółowych. Baza SQLite znajduje się w katalogu danych lokalnych użytkownika, w pliku `PUP Panel/funds.sqlite3`. Pozostałe moduły są ekranami prototypowymi.
 
 ## Windows
 1. Rozpakuj ZIP do lokalnego folderu, np. C:\Projekty\PUP_Panel.
@@ -13,6 +13,69 @@ Aplikacja nie pobiera zależności podczas uruchomienia. Nie zawiera funkcji sie
 Po skopiowaniu obrazu do schowka wybierz Wklej dane lub Porównaj dane. Aplikacja używa systemowego OCR Windows z zainstalowanymi lokalnie danymi językowymi. Wiersze należy sprawdzić, poprawić i zaznaczyć przed zatwierdzeniem. Przyciski są dostępne w widokach szczegółowych. W arkuszach bez zdefiniowanego układu ręcznie potwierdzone pozycje są zapisywane jako identyfikator, opis i kwota. Porównanie pozwala dołączyć kilka zrzutów i nie zapisuje zmian. Obrazy są przetwarzane w pamięci, a w bazie przechowywane są wyłącznie zatwierdzone dane.
 
 ## Historia zmian
+
+### 0.3.20
+
+- Zmieniono kolejność kafelków w panelu pracownika i nazwę „Wylicz stypendium”. Dodano zapowiedzi modułów „Monitoring uczestników” i „Monitoring ofert pracy”. W węższym oknie kafelki przechodzą do kolejnego wiersza.
+- Zweryfikowano stawki startowe do paczki testowej Windows x64, z uwzględnieniem okresu obowiązywania stopy wypadkowej potwierdzonej dla PUP w Policach.
+
+### 0.3.19
+
+- Przycisk „Dodaj zadanie” i dwuklik w pustym wierszu rozpoczynają wpisywanie nowej nazwy. Zestawienie aktualizuje kwoty nowego zadania po wyborze układu i zapisie w arkuszu. W „Dotacjach” ujmuje sumę zatwierdzonych pozycji OCR jako zaangażowanie.
+- Niepełny miesiąc szkolenia jest opisywany liczbą dni i proporcją z art. 237 ustawy. Samo rozliczenie za część miesiąca nie wywołuje ostrzeżenia o wyniku szacunkowym.
+- Przy angażowaniu list szkoleniowych i stażowych ostrzeżenie wymienia miesiące i wcześniejsze stawki wykorzystane do oszacowania stypendiów. Okno pozwala zapisać plan lub wrócić do kalkulatora.
+
+### 0.3.18
+
+- W arkuszach stypendiów i refundacji wynagrodzeń menu wiersza umożliwia usunięcie umowy wraz z powiązanymi listami lub transzami, po potwierdzeniu.
+- Układ „Stypendia” zmienił nazwę na „Stypendia stażowe”. Nowy układ „Stypendia szkoleniowe” ma oddzielną ewidencję i korzysta z kalkulatora szkoleniowego.
+- Kliknięcie „Listy” rozwija wiersze z przyciskiem „Kalkulator”. Dwuklik przycisku otwiera kalkulator z danymi umowy i poprzednimi parametrami. Ponowne „Angażuj” aktualizuje plan wypłat i umożliwia zastąpienie ręcznych korekt niezapłaconych list po potwierdzeniu.
+
+### 0.3.17
+
+- Zestawienie angażowania środków uwzględnia umowy refundacji wynagrodzeń oraz listy stypendiów. Pokazuje zaangażowanie, wydatki z ewidencji, datę zmiany wydatków oraz część zaangażowania zaplanowaną na następny rok.
+- Układ „Stypendia” obsługuje umowy stażowe, miesięczne listy wypłat, ustawienie „Na listę” i ostrzeżenia o terminach. Termin domyślny wynika z końca miesiąca listy, także gdy staż zakończył się wcześniej.
+- Kliknięcie „Listy” otwiera kalkulator stażowy z danymi umowy, a dwuklik rozwija listy. Przycisk „Angażuj” zapisuje kwoty stypendiów dla każdego miesiąca. Kwoty, terminy i status zapłaty można korygować w arkuszu.
+
+### 0.3.16
+
+- Po zmianie początku refundacji plan obejmuje bieżący okres umowy. Zapisane pozycje spoza okresu są dostępne po rozwinięciu transz, pod przyciskiem „Pozycje poza okresem”.
+- Korekta planu przelicza pierwszą transzę i zachowuje kwotę wcześniej zapisaną jako zapłaconą.
+- Pola „Złożony” i „Korekta” są powiązane z odpowiednimi datami wpływu. Kliknięcie checkboxa bez daty otwiera kalendarz. Wpisanie lub usunięcie daty aktualizuje checkbox i termin zapłaty.
+
+### 0.3.15
+
+- Miesiące brzegowe planu refundacji dzielą pozostałą stawkę umowną. Krótszy okres jest liczony według stawki dziennej, a pozostała część uzupełnia drugi miesiąc brzegowy. Wygenerowane transze sumują się do zaangażowania.
+- Dodano datę wpływu korekty wniosku. Planowany termin zapłaty wynika w pierwszej kolejności z wpływu korekty, następnie z wpływu wniosku albo z planowanego terminu jego złożenia.
+- Ostrzeżenie o terminie zapłaty obejmuje transzę i jej umowę. Aktualizacja planu zachowuje wcześniej zapisaną kwotę zapłaconą i ręcznie zmienione transze.
+
+### 0.3.14
+
+- Plan refundacji powstaje z daty rozpoczęcia, liczby miesięcy (3–6) i miesięcznej stawki wpisanej z umowy. Pełne miesiące mają całą stawkę, a niepełne są liczone według stawki podzielonej przez 30 i liczby dni refundacji.
+- Zaangażowanie jest iloczynem stawki i liczby miesięcy. Arkusz sygnalizuje różnicę między zaangażowaniem a sumą transz oraz brak opublikowanego limitu wynagrodzenia dla roku ujętego w planie.
+- Terminy złożenia i zapłaty można konfigurować. Domyślne wartości to po 20 dni kalendarzowych. Po wpisaniu daty wpływu termin płatności jest liczony od tej daty. Arkusz wyróżnia zbliżające się i przekroczone terminy.
+
+### 0.3.13
+
+- Menu kontekstowe zestawienia umożliwia usunięcie zadania i powiązanych danych po potwierdzeniu. Usunięty wiersz nie wraca po otwarciu widoku.
+- Okres refundacji wybiera się w kalendarzu od–do. Z zaangażowania i okresu powstaje miesięczny plan transz. Niepełny miesiąc ma wagę liczby dni okresu podzielonej przez 30, zgodnie z instrukcją rozliczenia PUP w Policach. Suma wygenerowanego planu odpowiada zaangażowaniu co do grosza.
+- Przeliczenie pozostawia transze rozliczone i ręcznie zmienione. Wpisy z dawnym opisem okresu pozostają dostępne do uzupełnienia w kalendarzu.
+
+### 0.3.12
+
+- Arkusz Refundacje wynagrodzenia korzysta z takiego samego układu jak Szkolenia – faktury: kafelków podsumowania, siatki, filtrów pod nagłówkami oraz zapamiętywanych szerokości kolumn.
+- Zapłacone transze zasilają podsumowanie arkusza refundacji. Terminy ich płatności są wyróżniane z użyciem tego samego ustawienia ostrzeżeń co w arkuszu faktur.
+
+### 0.3.11
+
+- Układ monitorowania przypisuje się do zadania przez menu kontekstowe. Dostępne są Faktury, Stypendia, Refundacje wynagrodzenia i Dotacje. Układy Stypendia i Dotacje mają na razie własne oznaczenia w szczegółach.
+- Refundacje wynagrodzenia mają osobny arkusz umów. Dwuklik „Transze” rozwija pod umową sześć pozycji z możliwością dodania kolejnych. Kwoty, okresy i statusy zapisują się w SQLite i są uwzględniane w eksporcie Excel oraz PDF.
+- Stopa wypadkowa 0,67% jest zatwierdzona dla urzędu na okres od 01.04.2026 do 31.03.2027. Kalkulatory wskazują z nazwy brakujące stawki, również przy planowaniu poza zatwierdzonym okresem.
+
+### 0.3.10
+
+- Pola kalkulatora stażu tworzą zwarte wiersze po otwarciu widoku i zmianie rozmiaru okna.
+- Użytkownik podaje planowane godziny tygodniowo. Kalkulator stosuje zakres od 20 do 40 godzin, a dla uczestników z umiarkowanym lub znacznym stopniem niepełnosprawności od 20 do 35 godzin. Zachowano proporcjonalne obliczenia dla krótszego wymiaru.
 
 ### 0.3.9
 

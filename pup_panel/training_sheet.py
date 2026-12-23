@@ -57,9 +57,9 @@ def parse_payment_date(text):
 
 
 class DatePicker(QDialog):
-    def __init__(self, parent, value):
+    def __init__(self, parent, value, *, title="Planowana data zapłaty"):
         super().__init__(parent)
-        self.setWindowTitle("Planowana data zapłaty")
+        self.setWindowTitle(title)
         layout = QVBoxLayout(self)
         self.editor = QLineEdit()
         self.editor.setPlaceholderText("DD.MM.RRRR")
@@ -126,7 +126,41 @@ class TrainingFilters(QSortFilterProxyModel):
 
 
 class FilterHeader(QHeaderView):
-    pass
+    """Wspólny nagłówek arkuszy z polami przewijanymi razem z kolumnami."""
+
+    def __init__(self, orientation, table):
+        super().__init__(orientation, table)
+        self.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+        self.setFixedHeight(80)
+        self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        self.setStyleSheet("QHeaderView::section { padding:5px 6px 40px 6px; }")
+        self.setMinimumSectionSize(50)
+        self.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.setSectionsMovable(False)
+        self.setStretchLastSection(False)
+        self.filter_bar = QWidget(self)
+        self.filter_bar.setFixedHeight(38)
+        self.filter_bar.setStyleSheet("background:#151F2E;")
+        self.filter_widgets = []
+        self.sectionResized.connect(self.layout_filters)
+        self.geometriesChanged.connect(self.layout_filters)
+        table.horizontalScrollBar().valueChanged.connect(self.layout_filters)
+
+    def add_filter(self, editor):
+        cell = QWidget(self.filter_bar)
+        layout = QHBoxLayout(cell)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+        editor.setMinimumWidth(0)
+        layout.addWidget(editor)
+        self.filter_widgets.append((cell, editor))
+
+    def layout_filters(self, *_):
+        height = self.filter_bar.height()
+        self.filter_bar.setGeometry(0, self.height() - height, self.width(), height)
+        for column, (cell, _) in enumerate(self.filter_widgets):
+            cell.setGeometry(self.sectionViewportPosition(column), 0, self.sectionSize(column), height)
+        self.filter_bar.raise_()
 
 
 def parse_term(text):
@@ -282,15 +316,12 @@ class TrainingModel(SheetModel):
         return changes
 
 
-class TrainingDelegate(FundsDelegate):
-    def createEditor(self, parent, option, index):
-        if index.column() == TERM:
-            return None
-        return super().createEditor(parent, option, index)
+class CenteredCheckboxCells:
+    checkbox_columns = ()
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
-        if index.column() == PAID:
+        if index.column() in self.checkbox_columns:
             option.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
             option.text = ""
 
@@ -300,12 +331,12 @@ class TrainingDelegate(FundsDelegate):
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
-        state = index.data(CHECK) if index.column() == PAID else None
+        state = index.data(CHECK) if index.column() in self.checkbox_columns else None
         if state is None:
             return
         painter.save()
         rect = self.check_rect(option.rect)
-        checked = state == Qt.CheckState.Checked
+        checked = state in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
         painter.setPen(QPen(QColor("#9BAEC3"), 1))
         painter.setBrush(QColor("#3984DD" if checked else "#111A28"))
         painter.drawRoundedRect(rect, 2, 2)
@@ -316,7 +347,7 @@ class TrainingDelegate(FundsDelegate):
         painter.restore()
 
     def editorEvent(self, event, model, option, index):
-        if index.column() != PAID or not index.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+        if index.column() not in self.checkbox_columns or not index.flags() & Qt.ItemFlag.ItemIsUserCheckable:
             return super().editorEvent(event, model, option, index)
         mouse = event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                                  QEvent.Type.MouseButtonDblClick)
@@ -328,8 +359,18 @@ class TrainingDelegate(FundsDelegate):
         elif event.type() != QEvent.Type.KeyPress or event.key() != Qt.Key.Key_Space:
             return False
         state = index.data(CHECK)
-        next_state = Qt.CheckState.Unchecked if state == Qt.CheckState.Checked else Qt.CheckState.Checked
+        checked = state in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+        next_state = Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked
         return model.setData(index, next_state, CHECK)
+
+
+class TrainingDelegate(CenteredCheckboxCells, FundsDelegate):
+    checkbox_columns = (PAID,)
+
+    def createEditor(self, parent, option, index):
+        if index.column() == TERM:
+            return None
+        return super().createEditor(parent, option, index)
 
 
 class TrainingTable(FundsTable):
@@ -454,13 +495,6 @@ class TrainingSheet(QWidget):
         header = FilterHeader(Qt.Orientation.Horizontal, self.table)
         self.table.setHorizontalHeader(header)
         self.filter_header = header
-        header.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
-        header.setFixedHeight(80)
-        header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        header.setStyleSheet("QHeaderView::section { padding:5px 6px 40px 6px; }")
-        header.setMinimumSectionSize(50)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setSectionsMovable(False)
         width_key = f"table_widths_{task.get('template_number', 1)}"
         self.width_key = width_key
         try:
@@ -471,30 +505,19 @@ class TrainingSheet(QWidget):
         for column, width in enumerate(initial_widths):
             header.resizeSection(column, max(40, stored_widths[column]) if column < len(stored_widths) else width)
         header.sectionResized.connect(lambda *_: self.save_column_widths(width_key))
-        header.sectionResized.connect(lambda *_: self.layout_filter_row())
-        header.setStretchLastSection(False)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.filter_bar = QWidget(header)
-        header.filter_bar = self.filter_bar
-        self.filter_bar.setFixedHeight(38)
-        self.filter_bar.setStyleSheet("background:#151F2E;")
-        self.filter_widgets = []
+        self.filter_bar = header.filter_bar
+        self.filter_widgets = header.filter_widgets
         self.filter_criteria = {}
         for column in range(len(COLUMNS)):
-            cell = QWidget(self.filter_bar)
-            cell_layout = QHBoxLayout(cell); cell_layout.setContentsMargins(3, 3, 3, 3); cell_layout.setSpacing(2)
             if column == PAID:
-                widget = QComboBox(cell); widget.addItems(("Wszystkie", "Tak", "Nie"))
+                widget = QComboBox(); widget.addItems(("Wszystkie", "Tak", "Nie"))
                 widget.currentTextChanged.connect(lambda value, col=column: self.apply_inline_filter(col, value))
-                cell_layout.addWidget(widget); self.filter_widgets.append((cell, widget))
             else:
-                text = QLineEdit(cell); text.setClearButtonEnabled(True)
-                text.setPlaceholderText("Od – do" if column in (AMOUNT, TERM, PAYMENT_DATE) else "Filtruj")
-                text.textChanged.connect(lambda value, col=column: self.apply_inline_filter(col, value))
-                cell_layout.addWidget(text, 1)
-                self.filter_widgets.append((cell, text))
-        header.sectionResized.connect(lambda *_: self.layout_filter_row())
-        self.table.horizontalScrollBar().valueChanged.connect(lambda *_: self.layout_filter_row())
+                widget = QLineEdit(); widget.setClearButtonEnabled(True)
+                widget.setPlaceholderText("Od – do" if column in (AMOUNT, TERM, PAYMENT_DATE) else "Filtruj")
+                widget.textChanged.connect(lambda value, col=column: self.apply_inline_filter(col, value))
+            header.add_filter(widget)
         self.table.geometry_changed.connect(self.layout_filter_row)
         self.layout_filter_row()
         self.table.setSortingEnabled(True)
@@ -638,15 +661,7 @@ class TrainingSheet(QWidget):
         self.store.set_setting(key, json.dumps([header.sectionSize(i) for i in range(len(COLUMNS))]))
 
     def layout_filter_row(self):
-        if not hasattr(self, "filter_bar"):
-            return
-        header = self.table.horizontalHeader()
-        widths = [header.sectionSize(i) for i in range(len(COLUMNS))]
-        self.filter_bar.setGeometry(0, header.height() - self.filter_bar.height(),
-                                    header.width(), self.filter_bar.height())
-        for column, ((cell, _), width) in enumerate(zip(self.filter_widgets, widths)):
-            cell.setGeometry(header.sectionViewportPosition(column), 0, width, self.filter_bar.height())
-        self.filter_bar.raise_()
+        self.filter_header.layout_filters()
 
     def apply_inline_filter(self, column, value):
         criteria = {}

@@ -12,6 +12,11 @@ from fractions import Fraction
 from math import ceil
 
 
+INTERNSHIP_MIN_HOURS = 20
+INTERNSHIP_STANDARD_HOURS = 40
+INTERNSHIP_REDUCED_HOURS = 35
+
+
 def dec(value) -> Decimal:
     result = Decimal(str(value))
     if not result.is_finite():
@@ -29,8 +34,8 @@ def stipend_for_person(benefit_grosze: int, hours: int, *, percent=120,
                       benefit_floor_grosze: int | None = None) -> int:
     """Return a monthly/per-period stipend rounded up to 10 grosze.
 
-    For a partial month apply the statutory /30 daily factor after determining
-    the monthly amount, and make the caller mark the result as an estimate.
+    For a partial month apply the /30 daily factor after determining the
+    monthly amount, as set out in Art. 237(1)(2) and (3).
     A consciously entered zero hours yields zero, rather than the minimum.
     """
     if hours < 0:
@@ -69,8 +74,10 @@ def internship_stipend(benefit_grosze: int, weekly_hours, weekly_limit: int, *,
 
 def internship_monthly_stipend(benefit_grosze: int, weekly_hours, weekly_limit: int, *, percent) -> Fraction:
     hours, rate = dec(weekly_hours), dec(percent)
-    if weekly_limit not in (35, 40) or not 20 <= hours <= weekly_limit:
-        raise ValueError("Wymiar stażu musi mieścić się między 20 godzinami a właściwym maksimum tygodniowym.")
+    valid_limit = weekly_limit in (INTERNSHIP_REDUCED_HOURS, INTERNSHIP_STANDARD_HOURS)
+    if not valid_limit or not INTERNSHIP_MIN_HOURS <= hours <= weekly_limit:
+        raise ValueError(f"Wymiar stażu musi mieścić się między {INTERNSHIP_MIN_HOURS} godzinami "
+                         "a właściwym maksimum tygodniowym.")
     if benefit_grosze < 0 or rate <= 0:
         raise ValueError("Sprawdź kwotę podstawowego zasiłku i wskaźnik stypendium stażowego.")
     return benefit_grosze * Fraction(rate) * Fraction(hours) / (100 * weekly_limit)

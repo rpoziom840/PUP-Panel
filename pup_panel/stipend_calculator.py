@@ -13,8 +13,8 @@ import json
 import sqlite3
 import shutil
 
-from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtCore import QDate, QSignalBlocker, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QCalendarWidget, QComboBox, QDateEdit, QDialog,
     QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from .app_profile import settings as profile_settings
 from .funds import database_path
-from .official_stipend_rates import OFFICIAL_STIPEND_RATES, VERIFIED_ON
+from .official_stipend_rates import OFFICIAL_STIPEND_RATES, OFFICE_ACCIDENT_RATE, PREVIOUS_ACCIDENT_NOTE, VERIFIED_ON
 from .report_export import ReportColumn, TableReport, export_report_file, format_amount
 from .stipend_engine import (
     calculate_group, contribution_for_person, stipend_for_person, training_period,
@@ -212,6 +212,27 @@ class StipendStore:
                 """, (key, valid_from, valid_to)).fetchone()
             if existing is None:
                 self._insert_rate(db, entry, VERIFIED_ON)
+            elif (key, valid_from, valid_to) == (OFFICE_ACCIDENT_RATE.key, OFFICE_ACCIDENT_RATE.valid_from,
+                                                OFFICE_ACCIDENT_RATE.valid_to) and not entry[8]:
+                self._approve_bundled_accident_draft(db, entry, today)
+
+    @staticmethod
+    def _approve_bundled_accident_draft(db, entry, today):
+        key, value, start, end, legal_basis, source, status, unit, *_ = entry
+        db.execute("""
+            UPDATE stipend_rates AS draft SET legal_basis=?, status=?, requires_review=0, updated_at=?
+            WHERE key=? AND value=? AND valid_from=? AND valid_to=? AND unit=? AND source=?
+              AND legal_basis=? AND status='W edycji' AND requires_review=1 AND approved_snapshot IS NULL
+              AND created_at=? AND updated_at=created_at AND COALESCE(display_name, '')=''
+              AND NOT EXISTS (
+                SELECT 1 FROM stipend_rates AS other WHERE other.key=draft.key AND other.id<>draft.id
+                  AND (other.status IN ('Zatwierdzona','Archiwalna') OR other.approved_snapshot IS NOT NULL)
+                  AND COALESCE(other.valid_to,'9999-12-31')>=draft.valid_from AND other.valid_from<=draft.valid_to
+              ) AND NOT EXISTS (
+                SELECT 1 FROM stipend_rate_versions AS history WHERE history.key=draft.key
+                  AND COALESCE(history.valid_to,'9999-12-31')>=draft.valid_from AND history.valid_from<=draft.valid_to
+              )
+        """, (legal_basis, status, today, key, value, start, end, unit, source, PREVIOUS_ACCIDENT_NOTE, VERIFIED_ON))
 
     @contextmanager
     def connection(self):
@@ -518,6 +539,47 @@ class RatesDialog(QDialog):
 
 
 class StipendPlannerPage(QWidget):
+    def confirm_estimated_stipends(self, details):
+        if not details:
+            return True
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Wynik szacunkowy")
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText("Dla poniższych miesięcy nie ma zatwierdzonych stawek obejmujących okres obliczeń.")
+        displayed = details[:4]
+        if len(details) > len(displayed):
+            dialog.setDetailedText("\n".join(details))
+            displayed += [f"Pozostałe miesiące ({len(details) - len(displayed)}) są dostępne w szczegółach."]
+        dialog.setInformativeText("\n".join(displayed) + "\n\nZapisać plan wypłat?")
+        save = dialog.addButton("Zapisz plan", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton("Wróć do kalkulatora", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        confirmed = dialog.clickedButton() is save
+        dialog.deleteLater()
+        return confirmed
+
+    @staticmethod
+    def estimated_stipend_details(month_rates, keys):
+        details = []
+        for month, rates in month_rates:
+            values = []
+            for key in keys:
+                rate = rates.get(key)
+                if rate is None or not rate.get("estimated"):
+                    continue
+                label = RATE_LABELS[key].rsplit(" (", 1)[0].lower()
+                amount = (f"{format_amount(int(Decimal(rate['value'])))} zł" if key.endswith("_grosze")
+                          else f"{rate['value'].replace('.', ',')} {RATE_UNITS[key]}")
+                valid_to = rate.get("valid_to")
+                expiry = f" (obowiązywała do {display_date(date.fromisoformat(valid_to))})" if valid_to else ""
+                values.append(f"{label} {amount}{expiry}")
+            if values:
+                details.append(f"{month.capitalize()} – użyto wcześniejszych wartości: {', '.join(values)}.")
+        return details
+
     def _action(self, text, icon_name):
         from pathlib import Path
         from PySide6.QtCore import QSize
@@ -573,10 +635,11 @@ class StipendPlannerPage(QWidget):
 
 class StipendTrainingPlanner(StipendPlannerPage):
     """Ekran planowania; nawigacja powrotna jest wstrzykiwana przez Panel."""
-    def __init__(self, parent=None, *, back=None, store_path=None):
+    def __init__(self, parent=None, *, back=None, store_path=None, agreement=None, engage=None):
         super().__init__(parent)
         self.store = StipendStore(store_path)
         self.back = back
+        self.agreement, self.engage = agreement, engage
         self.calculation_id = None
         self.rate_snapshot_by_key = {}
         self.month_data = []
@@ -595,7 +658,14 @@ class StipendTrainingPlanner(StipendPlannerPage):
         subtitle = QLabel("Szacowanie kosztów przed rozpoczęciem szkolenia"); subtitle.setObjectName("pageSubtitle")
         header_box.addWidget(heading); header_box.addWidget(subtitle)
         self.saved_combo = QComboBox(); self.saved_combo.setMinimumWidth(190); self.saved_combo.setMaximumWidth(260); self.saved_combo.setPlaceholderText("Otwórz kalkulację…")
-        header_box.addWidget(self.saved_combo)
+        if self.agreement is not None:
+            scope = QLabel(f"Nr umowy  {agreement['contract'] or '—'}")
+            scope.setTextFormat(Qt.TextFormat.PlainText)
+            scope.setObjectName("pageSubtitle")
+            header_box.addWidget(scope)
+            self.saved_combo.hide()
+        else:
+            header_box.addWidget(self.saved_combo)
         top.addLayout(header_box, 1)
         self.rates_button = self._action("Stawki\ni wskaźniki", "rates.svg"); self.rates_button.clicked.connect(self.open_rates)
         self.clear_button = self._action("Wyczyść", "clear.svg"); self.clear_button.clicked.connect(self.clear_form)
@@ -616,6 +686,9 @@ class StipendTrainingPlanner(StipendPlannerPage):
         for widget in (self.start, self.end):
             widget.setDateRange(QDate(1900, 1, 1), QDate(2099, 12, 31))
             widget.setCalendarPopup(True); widget.setDisplayFormat("dd.MM.yyyy"); widget.setMinimumWidth(138)
+            if self.agreement is not None:
+                widget.setEnabled(False)
+                widget.setToolTip("Zmień okres szkolenia w arkuszu umowy.")
         self.participants = QSpinBox(); self.participants.setRange(1, 10000); self.participants.setValue(1)
         self.benefit_count = QSpinBox(); self.benefit_count.setRange(0, 10000)
         self.benefit_count.setSuffix(" osób")
@@ -690,10 +763,15 @@ class StipendTrainingPlanner(StipendPlannerPage):
         schedule.layout_widget.layout().addWidget(self.year_summary)
         root.addWidget(schedule, 1)
 
-        footer = QHBoxLayout(); footer.addWidget(QLabel("Dane lokalne • planowanie nie angażuje środków")); footer.addStretch()
+        footer = QHBoxLayout()
+        footer.addWidget(QLabel("Planowanie list stypendiów • dane lokalne" if self.engage
+                                else "Dane lokalne • planowanie nie angażuje środków"))
+        footer.addStretch()
         self.calc_button = QPushButton("Oblicz"); self.calc_button.setObjectName("secondaryAction")
-        self.save_button = QPushButton("Zapisz kalkulację"); self.save_button.setObjectName("primaryAction")
-        self.calc_button.clicked.connect(self.calculate); self.save_button.clicked.connect(self.save_calculation)
+        self.save_button = QPushButton("Angażuj" if self.engage else "Zapisz kalkulację")
+        self.save_button.setObjectName("primaryAction")
+        self.calc_button.clicked.connect(self.calculate)
+        self.save_button.clicked.connect(self.engage_calculation if self.engage else self.save_calculation)
         footer.addWidget(self.calc_button); footer.addWidget(self.save_button); root.addLayout(footer)
         self._valid_start = self.start.date()
         self._valid_end = self.end.date()
@@ -702,9 +780,33 @@ class StipendTrainingPlanner(StipendPlannerPage):
         self.participants.valueChanged.connect(self.participants_changed)
         self.benefit_count.valueChanged.connect(self.participants_changed)
         self.benefit_after_90_count.valueChanged.connect(self.participants_changed)
+        if self.agreement is not None:
+            self.load_engagement(json.loads(agreement["planner_inputs"]) if agreement.get("planner_inputs") else {})
+        else:
+            self.validate_counts()
+            self.update_rate_note()
+            self.rebuild_months()
+            self.reload_saved()
+
+    def load_engagement(self, inputs):
+        widgets = (self.start, self.end, self.participants, self.benefit_count, self.benefit_after_90_count)
+        blockers = [QSignalBlocker(widget) for widget in widgets]
+        self.title.setText(inputs.get("title", ""))
+        self.start.setDate(QDate.fromString(self.agreement["starts_on"], "yyyy-MM-dd"))
+        self.end.setDate(QDate.fromString(self.agreement["ends_on"], "yyyy-MM-dd"))
+        self._valid_start, self._valid_end = self.start.date(), self.end.date()
+        self.participants.setValue(inputs.get("participants", 1))
+        self.benefit_count.setMaximum(self.participants.value())
+        self.benefit_count.setValue(inputs.get("benefit_count", 0))
+        self.benefit_after_90_count.setMaximum(self.benefit_count.value())
+        self.benefit_after_90_count.setValue(inputs.get("benefit_after_90_count", 0))
+        for blocker in blockers:
+            blocker.unblock()
         self.validate_counts()
+        self.rate_snapshot_by_key = {}
+        self.rebuild_months(inputs.get("hours", {}))
         self.update_rate_note()
-        self.rebuild_months(); self.reload_saved()
+        self.calculate(show_messages=False)
 
     def validate_counts(self):
         self.benefit_count.setMaximum(self.participants.value())
@@ -915,7 +1017,13 @@ class StipendTrainingPlanner(StipendPlannerPage):
 
     def _month_rates(self, month):
         """Jedynym źródłem stawek jest centralna baza; przyszłe okresy są oznaczane jako szacunek."""
-        return self.store.rates_for(month["key"] + "-01", planning_fallback=True)
+        day = month["period_start"]
+        rates = self.store.rates_for(day, planning_fallback=True)
+        accident = rates.get("accident_percent")
+        if accident and (accident.get("estimated") or
+                         accident["valid_to"] and accident["valid_to"] < month["period_end"]):
+            rates.pop("accident_percent")
+        return rates
 
     def total_training_hours(self):
         return sum(item.get("hours") or 0 for item in self.month_data)
@@ -1009,8 +1117,9 @@ class StipendTrainingPlanner(StipendPlannerPage):
                         total_stipend += line_total
                         annual.setdefault(item["year"], {"stipend": 0, "pension": 0, "disability": 0, "accident": 0, "cost": 0})
                         annual[item["year"]]["stipend"] += line_total
-                    if not item["full_month"]:
-                        row_issues.append(f"{item['label'].capitalize()}: wyliczenie za {item['days']} dni okresu, dzielnik 30; wynik szacunkowy do weryfikacji.")
+                    if line_total is not None and not item["full_month"]:
+                        row_issues.append(f"{item['label'].capitalize()}: {item['days']} dni okresu. "
+                                          "Proporcja z dzielnikiem 30 (art. 237 ust. 1 pkt 2 i ust. 3).")
                 except (ValueError, ArithmeticError, KeyError) as error:
                     row_issues.append(f"{item['label'].capitalize()}: błąd danych wejściowych ({error}).")
             issues.extend(row_issues)
@@ -1024,6 +1133,7 @@ class StipendTrainingPlanner(StipendPlannerPage):
             self.schedule.item(row, 6).setText(self._format_money(line_total))
             zus_amounts, zus_columns, zus_issues = self._monthly_zus(rates, item["label"], groups, groups_complete=not after90_missing)
             issues.extend(zus_issues)
+            row_issues.extend(zus_issues)
             if line_total is not None:
                 annual.setdefault(item["year"], {"stipend": 0, "pension": 0, "disability": 0, "accident": 0, "cost": 0})
                 for annual_key, amount_key in (("pension","pension_grosze"),("disability","disability_grosze"),("accident","accident_grosze")):
@@ -1034,10 +1144,11 @@ class StipendTrainingPlanner(StipendPlannerPage):
             cost = (line_total + zus_amounts["zus_grosze"]) if line_total is not None and zus_amounts["zus_grosze"] is not None else None
             if cost is not None: annual[item["year"]]["cost"] += cost
             self.schedule.item(row, 11).setText(self._format_money(cost))
-            if any(rate.get("estimated") for rate in rates.values()) or not item["full_month"]:
-                for col in range(12):
-                    cell=self.schedule.item(row,col)
-                    if cell: cell.setBackground(QColor("#4a3b2b"))
+            background = QBrush(QColor("#4a3b2b")) if any(rate.get("estimated") for rate in rates.values()) else QBrush()
+            for col in range(12):
+                cell = self.schedule.item(row, col)
+                if cell:
+                    cell.setBackground(background)
             month_rows.append({"key": item["key"], "year": item["year"], "hours": item["hours"],
                                "days": item["days"], "period_start": item["period_start"], "period_end": item["period_end"],
                                "regular_grosze": regular, "eligible_grosze": eligible,
@@ -1065,7 +1176,15 @@ class StipendTrainingPlanner(StipendPlannerPage):
         self.zus_total.setText(self._format_money(contribution_totals["zus_grosze"]))
         self.cost_total.setText(self._format_money(contribution_totals["cost_grosze"]) if contribution_totals["cost_grosze"] is not None else "niepełny")
         estimated = any(rate.get("estimated") for rates in rates_by_month for rate in rates.values())
-        if estimated: issues.append("Użyto ostatniej zatwierdzonej stawki dla przyszłego okresu — wynik stypendium jest szacunkowy.")
+        stipend_keys = required + (("benefit_after_90_grosze",) if after_90_count else ())
+        estimate_details = self.estimated_stipend_details(
+            ((item["label"], rates) for item, rates in zip(self.month_data, rates_by_month)), stipend_keys)
+        if estimate_details:
+            issues.append("Kwoty stypendiów są szacunkowe w miesiącach bez zatwierdzonych stawek.")
+            issues.extend(estimate_details)
+        if any(rates.get(key, {}).get("estimated") for rates in rates_by_month
+               for key in ("pension_percent", "disability_percent", "accident_percent")):
+            issues.append("Część składek ZUS obliczono na podstawie wcześniejszych stawek.")
         if not calculated_months: issues.insert(0, "Nie obliczono stypendium: sprawdź komunikaty dotyczące miesięcy.")
         self.calculation_status.setText("\n".join(dict.fromkeys(issues)))
         years=sorted({m["year"] for m in self.month_data})
@@ -1097,12 +1216,16 @@ class StipendTrainingPlanner(StipendPlannerPage):
             "total_hours": hours_sum, "months": [item.copy() for item in self.month_data], "rates": snapshots,
             "month_rows": month_rows, "stipends_grosze": total_stipend if calculated_months else None,
             "calculated_months": calculated_months, "estimated_rates": estimated,
+            "stipend_estimate_details": estimate_details,
             "annual_totals": annual_totals, "engine_version": "0.3.5",
             "incomplete": any(row.get("total_grosze") is None or row.get("cost_grosze") is None for row in month_rows), "issues": list(dict.fromkeys(issues)),
             "calculation_status": self.calculation_status.text(),
             "legal_basis": ["Ustawa z 20 marca 2025 r. o rynku pracy i służbach zatrudnienia: art. 234 ust. 2, 3 i 8, art. 254"]}
 
     def clear_form(self):
+        if self.agreement is not None:
+            self.load_engagement({})
+            return
         self._suspend_recalc = True
         self.calculation_id = None; self.rate_snapshot_by_key = {}; self.title.clear(); self.participants.setValue(1); self.benefit_count.setValue(0); self.benefit_after_90_count.setValue(0)
         current = QDate.currentDate()
@@ -1212,10 +1335,33 @@ class StipendTrainingPlanner(StipendPlannerPage):
         except (OSError, sqlite3.Error, ValueError) as error:
             QMessageBox.warning(self, "Nie zapisano kalkulacji", str(error))
 
+    def engage_calculation(self):
+        self.calculate(show_messages=False)
+        result = self.last_calculation
+        amounts = {row["key"]: row["total_grosze"] for row in result["month_rows"]}
+        if not amounts or any(amount is None for amount in amounts.values()):
+            QMessageBox.warning(self, "Niepełna kalkulacja",
+                                "Uzupełnij godziny i dane potrzebne do wyliczenia stypendiów we wszystkich miesiącach.")
+            return
+        if not self.confirm_estimated_stipends(result["stipend_estimate_details"]):
+            return
+        inputs = {key: result[key] for key in ("title", "start", "end", "participants", "benefit_count",
+                                               "benefit_after_90_count")}
+        inputs["hours"] = {item["key"]: item["hours"] for item in self.month_data}
+        try:
+            saved = self.engage(inputs, amounts)
+        except (ValueError, OSError, sqlite3.Error, OverflowError) as error:
+            QMessageBox.warning(self, "Nie zapisano list", str(error))
+            return
+        if saved is not False:
+            self.go_back()
+
     def open_rates(self):
         self.show_rate_register()
         self.rate_snapshot_by_key = {}
-        self.update_rate_note(); self.reload_saved()
+        self.update_rate_note()
+        if self.agreement is None:
+            self.reload_saved()
         self.calculate(show_messages=False)
 
     def report(self):
@@ -1265,6 +1411,8 @@ class StipendTrainingPlanner(StipendPlannerPage):
                 ReportColumn("Emerytalna", 17, True), ReportColumn("Rentowa", 15, True),
                 ReportColumn("Wypadkowa", 17, True), ReportColumn("ZUS łącznie", 18, True),
                 ReportColumn("Koszt całkowity", 19, True))
+        if self.agreement is not None:
+            metadata = (("Nr umowy", self.agreement["contract"]), ("Uczestnik", self.agreement["participant"])) + metadata
         return TableReport("Planowanie stypendium szkoleniowego", metadata, cols, tuple(rows), total)
 
     def rate_metadata(self):
